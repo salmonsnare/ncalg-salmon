@@ -58,7 +58,7 @@ check("Nelson continuity at t=0", c2 < 1e-8)
 check("Nelson HJ at t=0", h2 < 1e-8)
 print("nelson errors", c_err, h_err, c2, h2)
 
-product, half = ground_uncertainty(1.7)
+product, half = ground_uncertainty(17 / 10)
 check("ground state saturates uncertainty", abs(product - half) < 1e-10)
 
 lhs, rhs, nbar = oscillator_kms(40, 1.3, 0.9)

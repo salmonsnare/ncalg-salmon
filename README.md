@@ -112,15 +112,10 @@ python examples/statistical_mechanics.py
 | `examples/wigner_dynamics.py` | Wigner functions and a free Gaussian packet |
 | `examples/wigner_symbols.py` | Closed forms of the first two oscillator symbols |
 
-The rewriting, shift, differential-operator, calculus, and
-statistical-mechanics scripts print the same lines as the original
-calculation logs. In `product_formulas.py`, `bidifferential.py`,
-`associativity.py`, `matrix_models.py`, and `wigner_dynamics.py`, a few
-labels were shortened so they only state the identity being checked. The
-pass/fail results and the printed numbers in those files are unchanged,
-except `examples/wigner_symbols.py`: the truncated-oscillator traces differ
-in the last stored digits (about `1e-14`) because the matrix exponential is
-a scaling-and-squaring Taylor series.
+Each example prints a pass or fail line for every identity it checks, plus
+a few explicit normal forms, matrices, or numeric values. `wigner_symbols.py`
+prints the closed forms of the oscillator Wigner functions and the truncated
+thermal trace.
 
 ## Tests and API docs
 

@@ -43,5 +43,5 @@ P("sl2: [H,F] = " + fmt(Wy.reduce(comm(H_, F_))) + "   expected -2F = " + fmt({k
 P("(d + x)^2 = " + fmt(Wy.reduce(pmul({'d':1,'x':1}, {'d':1,'x':1}))) + "   (harmonic-oscillator-type element)")
 P("(d + x)^3 = " + fmt(pw({'d': Fraction(1), 'x': Fraction(1)}, 3, Wy)))
 P("[d^2, x^3] = " + fmt(Wy.reduce(comm(W('dd'), W('xxx')))))
-P("exp-type: d (x^n) as operator on x^m : d x^n x^m coefficient check -> see check_second.py")
+P("exp-type: d (x^n) as an operator on x^m is the Leibniz rule, checked on a generic function in weyl_operators.py")
 

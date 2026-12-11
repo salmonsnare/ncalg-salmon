@@ -223,7 +223,7 @@ rep("M6 D=-(1/(i hb))ad(u)=d_v, D'=(1/(i hb))ad(v)=d_u",sp.simplify(-ad(u,ff)/(I
 a_,b_=sp.symbols('a b')
 gen=(b_*I*u-a_*I*v)/hb
 rep("M7 ad((1/hb)(b i u - a i v)) = a d_u + b d_v",sp.simplify(ad(gen,ff)-(a_*sp.diff(ff,u)+b_*sp.diff(ff,v)))==0)
-# (1.17) matrix
+# Adjoint action of a quadratic form on (u, v).
 aa,bb,cc_=sp.symbols('a b c')
 Q=aa*u**2+bb*v**2+2*cc_*u*v
 Qg=I/(2*hb)*Q

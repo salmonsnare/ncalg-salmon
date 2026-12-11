@@ -20,7 +20,7 @@ def check(name, cond, detail=""):
     log(("PASS " if cond else "FAIL ") + name + ((" : " + detail) if detail else ""))
 # ---------------- Heisenberg: U(h), [X,Y]=Z, Z central.  letters X<Y<Z
 H = Rewriter({"YX": {"XY": 1, "Z": -1}, "ZX": {"XZ": 1}, "ZY": {"YZ": 1}})
-# step-by-step reproduction of the user's chain: X^2 Y = X(YX+Z) = XYX + XZ = (YX+Z)X + XZ = YX^2 + 2ZX
+# Expand X^2 Y by moving Y left: X^2 Y = X(YX+Z) = XYX + XZ = (YX+Z)X + XZ = Y X^2 + 2 Z X.
 s1 = H.reduce(pmul(W("XX"), W("Y")))
 inner = padd(W("YX"), W("Z"))                       # YX + Z  (= XY)
 s2 = H.reduce(pmul(W("X"), inner))
@@ -28,7 +28,7 @@ s3 = H.reduce(padd(pmul(W("XY"), W("X")), pmul(W("X"), W("Z"))))     # XYX + XZ
 s4 = H.reduce(padd(pmul(inner, W("X")), pmul(W("X"), W("Z"))))       # (YX+Z)X + XZ
 target = padd(W("YXX"), {"ZX": 2})
 log("  chain: X^2Y -> %s ; X(YX+Z) -> %s ; XYX+XZ -> %s ; (YX+Z)X+XZ -> %s ; target YX^2+2ZX -> %s" % tuple(fmt(H.reduce(p)) for p in (s1, s2, s3, s4, target)))
-check("I1  X^2 Y = Y X^2 + 2 Z X と、その途中の式 X(YX+Z), XYX+XZ, (YX+Z)X+XZ はすべて同じ元", all(H.reduce(p) == H.reduce(target) for p in (s1, s2, s3, s4)))
+check("I1  X^2 Y = Y X^2 + 2 Z X, and the intermediate polynomials X(YX+Z), XYX+XZ, (YX+Z)X+XZ are the same element", all(H.reduce(p) == H.reduce(target) for p in (s1, s2, s3, s4)))
 
 # general: X^m Y^n
 def gen(m, n):
@@ -50,7 +50,7 @@ check("I2  X^m Y^n = Σ_k m!n!/(k!(m−k)!(n−k)!) Y^{n−k} X^{m−k} Z^k  (m,
 ok3 = all(H.reduce(W("X"*m + "Y")) == H.reduce(padd(W("Y" + "X"*m), {"X"*(m-1) + "Z": m} if m else {})) for m in range(0, 8))
 check("I3  X^m Y = Y X^m + m Z X^{m−1}  (m<=7)", ok3)
 ok4 = all(H.reduce(W("X" + "Y"*n)) == H.reduce(padd(W("Y"*n + "X"), {"Y"*(n-1) + "Z": n} if n else {})) for n in range(0, 8))
-check("I4  X Y^n = Y^n X + n Z Y^{n−1}  (n<=7)  ← ワイルの Leibniz ∂x^n = x^n∂ + n x^{n−1} に対応する形", ok4)
+check("I4  X Y^n = Y^n X + n Z Y^{n-1} (n<=7), the Heisenberg form of the Leibniz rule", ok4)
 
 # correspondence X->∂, Y->x, Z->1  (A_1, [∂,x]=1)
 Wy = Rewriter({"dx": {"xd": 1, "": 1}})
@@ -62,10 +62,10 @@ def to_weyl(p):
 img_X2Y = Wy.reduce(to_weyl(s1))
 leib_form = None
 log("  image of X^2Y in A_1 (X->∂, Y->x, Z->1): " + fmt(img_X2Y))
-check("I5  X^2Y の像は ∂²x = x∂² + 2∂。ユーザーが引用する Leibniz ∂x^n = x^n∂ + n x^{n−1} の n=2 (∂x² = x²∂ + 2x) とは別の式", img_X2Y == {"xdd": 1, "d": 2} and img_X2Y != {"xxd": 1, "x": 2})
+check("I5  image of X^2 Y is d^2 x = x d^2 + 2 d, distinct from the Leibniz identity d x^2 = x^2 d + 2 x", img_X2Y == {"xdd": 1, "d": 2} and img_X2Y != {"xxd": 1, "x": 2})
 img_XY2 = Wy.reduce(to_weyl(H.reduce(W("XYY"))))
 log("  image of X Y^2 in A_1: " + fmt(img_XY2))
-check("I6  X Y^2 の像が ∂x² = x²∂ + 2x（Leibniz の n=2）", img_XY2 == {"xxd": 1, "x": 2})
+check("I6  image of X Y^2 is d x^2 = x^2 d + 2 x, the Leibniz rule at n=2", img_XY2 == {"xxd": 1, "x": 2})
 # ℏ: U(h)/(Z−ℏ): [X,Y]=ℏ.  check identity for symbol h: X^2 Y = Y X^2 + 2 h X -> already in I1 (Z plays role of ℏ)
 # centre of U(h): elements of degree<=5 that commute with X,Y
 def nullspace(rows, ncols):
@@ -95,9 +95,9 @@ for k in words_out:
 ns = nullspace(rows, len(basis))
 zk = [w for w in H.normal_words("Z", 5)]
 ok_center = len(ns) == len(zk) and all(all(v == 0 for i, v in enumerate(vec) if "X" in basis[i] or "Y" in basis[i]) for vec in ns)
-check("I7  U(h) の中心（次数<=5）= k[Z]（零空間の次元 %d = Z のべき 1,Z,..,Z^5 の %d 個、X,Y を含む語の係数 0）" % (len(ns), len(zk)), ok_center)
+check("I7  centre of U(h) in degree <=5 is k[Z] (nullspace dim %d equals the %d powers 1,Z,...,Z^5; words with X or Y have coefficient 0)" % (len(ns), len(zk)), ok_center)
 
 # associated graded of U(h): deg X = deg Y = deg Z = 1.  rule YX -> XY - Z lowers degree (Z has degree 1 < 2)
 # -> in gr, [X,Y] = 0.  Check: the correction term Z has lower degree than XY.  => gr commutative polynomial.
-check("I8  PBW の規則 YX -> XY − Z の補正項 Z は次数 1 < 2 なので、付随次数代数で [X,Y]=0（可換）", len("Z") < len("XY"))
+check("I8  the PBW correction Z in YX -> XY - Z has degree 1 < 2, so the associated graded algebra has [X,Y]=0", len("Z") < len("XY"))
 

@@ -27,9 +27,5 @@ Run them from the repository root after `pip install -e .`.
 | `examples/wigner_dynamics.py` | Wigner functions, free Gaussian packet, oscillator KMS |
 | `examples/wigner_symbols.py` | Closed forms of the first two oscillator Wigner functions |
 
-Archived logs from the original scripts are reproduced by the rewriting,
-shift, and differential-operator examples, up to a few labels. In
-`product_formulas.py`, `bidifferential.py`, `associativity.py`, and
-`matrix_models.py` some printed labels were shortened so that they state
-only the identity being checked. Pass/fail status and the numbers are the
-same as in those logs.
+Each example prints pass or fail for the identities in that topic, together
+with normal forms or numeric values when a single boolean is not enough.

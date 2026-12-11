@@ -60,7 +60,7 @@ for t in range(300):
     P = rand_poly("xy", 6, 5, rng); Q = rand_poly("xy", 6, 5, rng)
     okp &= (to_laurent(Tt.reduce(pmul(P, Q))) == to_laurent(pmul(P, Q)))
 check("T8b π∘reduce = π on random products (300)", okp)
-# minimal ideal: any nonzero element a: E_00 in ideal.  Use the matrix model in check_shift.py; here a symbolic version:
+# Minimal ideal: a nonzero element contains the vacuum idempotent after a sandwich. Symbolic version of the shift model:
 # For a = Σ c_{ij} y^i x^j (normal form) compute E_{0,m}-sandwich: e a y^k e ... : x^p e? show e * a * (y^q e) = c e  where
 rng = random.Random(11); okI = True; cnt = 0
 for t in range(200):

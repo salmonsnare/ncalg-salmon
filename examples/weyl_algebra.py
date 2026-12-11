@@ -55,7 +55,7 @@ check("W5c [∂,D] = ∂", Wy.reduce(comm(W("d"), D)) == {"d": 1})
 # Example 3 chain: d x x
 step = pmul({"xd": 1, "": 1}, W("x"))  # (x d + 1) x
 check("W6  ∂⊗x⊗x ≡ x^2∂ + 2x (mod I)", Wy.reduce(step) == {"xxd": 1, "x": 2})
-# normal ordering of an arbitrary element from the user's Ex.2 of T(V): a = 2 x d x - 3 d x d + x x
+# Normal form of a = 2 x d x - 3 d x d + x x in the free algebra, then reduced.
 a = {"xdx": Fraction(2), "dxd": Fraction(-3), "xx": Fraction(1)}
 ra = Wy.reduce(a)
 log("INFO normal form of a = 2x∂x - 3∂x∂ + x⊗x :  " + fmt(ra))

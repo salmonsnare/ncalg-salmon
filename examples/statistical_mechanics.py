@@ -13,7 +13,7 @@ def check(name, cond):
 def catalan(n):
     return _catalan(n)
 
-# --- 片側シフトの真空モーメント ------------------------------------------
+# Vacuum moments of the one-sided shift.
 def shift_moment(steps):
     return vacuum_moment(steps)
 
@@ -24,17 +24,17 @@ for n in range(0, 9):
         check(f"SM1b odd moment (S+S*)^{2*n-1} = 0",
               shift_moment(2 * n - 1) == 0)
 
-# 実部 Re = (S+S*)/2 のモーメントは C_n / 4^n
+# Moments of Re = (S+S*)/2 are C_n / 4^n.
 for n in range(0, 7):
     check(f"SM2 Re^{2*n} moment = C_{n}/4^{n}",
           sp.simplify(shift_moment(2 * n) / sp.Integer(4) ** n - catalan(n) / sp.Integer(4) ** n) == 0)
 
-# 半円密度 (1/(2π))√(4-x^2) の偶数モーメント
+# Even moments of the semicircle density (1/(2 pi)) sqrt(4-x^2).
 for n in range(0, 5):
     check(f"SM3 semicircle radius 2 moment {2*n} = C_{n}",
           sp.simplify(semicircle_moment(n) - catalan(n)) == 0)
 
-# --- 出生死滅 --------------------------------------------------------------
+# Birth-death process.
 lam, mu = sp.symbols("lam mu", positive=True)
 N = 8
 a = sp.zeros(N)
@@ -46,7 +46,7 @@ for n in range(N):
         ad[n + 1, n] = 1
 I = sp.eye(N)
 L = lam * (ad - I) * ad * a + mu * (I - ad) * a
-# マスター方程式の行列（上端の打ち切りを除き、n<=N-3 の列を比べる）
+# Master-equation matrix. Compare columns away from the cutoff.
 M = sp.zeros(N)
 for n in range(N):
     M[n, n] += -(lam + mu) * n
@@ -54,22 +54,22 @@ for n in range(N):
         M[n, n - 1] += lam * (n - 1)
     if n + 1 < N:
         M[n, n + 1] += mu * (n + 1)
-# 列 0..N-3 は打ち切りの影響を受けない（ad が N-1 を殺すのは最上段だけ）
+# Columns 0..N-3 are unaffected by the cutoff.
 sub = list(range(N - 2))
 check("SM4 birth-death generator matches master equation off the cutoff",
       sp.simplify(L[sub, sub] - M[sub, sub]) == sp.zeros(len(sub)))
 
-# 多項式表現: a†↦x, a↦∂。L=(λ x(x-1)+μ(1-x)) ∂
+# Polynomial picture: a-dagger maps to x and a maps to d, so L = (lam*x*(x-1)+mu*(1-x)) d.
 xx = sp.symbols("xx")
 def apply_L_poly(n):
-    # ∂ x^n = n x^{n-1}, then multiply by the coefficient polynomial
+    # d(x^n) = n x^{n-1}, then multiply by the coefficient polynomial.
     if n == 0:
         return 0
     coef = lam * xx * (xx - 1) + mu * (1 - xx)
     return sp.expand(coef * n * xx ** (n - 1))
 
 def apply_L_basis(n):
-    # coefficient of x^m in L|n>
+    # coefficient of x^m in L applied to the number state n.
     # L|n> = λ n (|n+1>-|n>) + μ n (|n-1>-|n>) for n>=1
     terms = {}
     if n == 0:
@@ -88,14 +88,14 @@ for n in range(0, 6):
         good = False
 check("SM5 Weyl expression (lam*x*(x-1)+mu*(1-x))*d matches basis action", good)
 
-# 具体値 λ=2, μ=3, n=2
+# Numeric check: lam=2, mu=3, n=2.
 val = sp.expand(apply_L_poly(2).subs({lam: 2, mu: 3}))
 # 2*(2*|3> - 2*|2>) + 3*(2*|1> - 2*|2>) = 4 |3> + 6 |1> - 10 |2>
-# poly: (2 x(x-1)+3(1-x)) * 2 x = (2x^2-2x+3-3x)*2x = (2x^2-5x+3)*2x = 4x^3 -10x^2 +6x
+# (2 x(x-1)+3(1-x)) * 2 x = 4 x^3 - 10 x^2 + 6 x.
 expect = sp.expand(4 * xx ** 3 - 10 * xx ** 2 + 6 * xx)
 check("SM6 numeric lam=2, mu=3, n=2", sp.expand(val - expect) == 0)
 
-# --- エントロピー ----------------------------------------------------------
+# Entropy.
 def vn_diag(ps):
     s = 0
     for p in ps:
@@ -115,7 +115,7 @@ def umegaki_diag(ps, qs):
             s += a * sp.log(a / b)
     return sp.simplify(s)
 
-# 古典 KL と一致
+# Agrees with the classical Kullback-Leibler divergence.
 a1, a2 = sp.Rational(1, 4), sp.Rational(3, 4)
 b1, b2 = sp.Rational(1, 3), sp.Rational(2, 3)
 kl = a1 * sp.log(a1 / b1) + a2 * sp.log(a2 / b2)
@@ -125,9 +125,8 @@ check("SM10 Umegaki(ρ|ρ)=0", umegaki_diag([a1, a2], [a1, a2]) == 0)
 check("SM11 Umegaki nonnegative on this pair",
       umegaki_diag([a1, a2], [b1, b2]) > 0)
 
-# --- 大矢の相互エントロピー（恒等チャネル、対角状態） ----------------------
-# σ_E = p |00><00| + (1-p)|11><11|, σ_0 = ρ⊗ρ
-# 2 量子ビットを計算基底の対角で見る。
+# Ohya mutual entropy of the identity channel on a diagonal state.
+# sigma_E = p |00><00| + (1-p)|11><11|, sigma_0 = rho tensor rho, read on the computational diagonal.
 def ohya_identity(prob):
     # eigenvalues of σ_E: p, 1-p on |00>,|11>, and 0,0
     # σ_0 = ρ⊗ρ has eigenvalues p^2, p(1-p), p(1-p), (1-p)^2
@@ -141,10 +140,9 @@ def ohya_identity(prob):
 check("SM12 Ohya identity channel equals von Neumann",
       sp.simplify(ohya_identity(sp.Rational(1, 3)) - vn_diag([sp.Rational(1, 3), sp.Rational(2, 3)])) == 0)
 
-# 古典二元対称通信路を対角に埋め込んだチャネル。
-# 入力 p, 反転確率 q。出力 r = (1-q)p + q(1-p)
-# 大矢（Schatten 分解が一意なとき）I = p S(Λe0|Λρ) + (1-p) S(Λe1|Λρ)
-# Λe0 = ((1-q), q), Λe1 = (q, (1-q)), Λρ = (r, 1-r)
+# Binary symmetric channel embedded on a diagonal state.
+# Input bias p, flip probability q, output bias r = (1-q)p + q(1-p).
+# Ohya entropy is p S(Lambda e0 | Lambda rho) + (1-p) S(Lambda e1 | Lambda rho).
 def binary_ohya(prob, q):
     r = (1 - q) * prob + q * (1 - prob)
     def rel(out, ref):
@@ -166,13 +164,13 @@ for prob, q in [(sp.Rational(1, 2), sp.Rational(1, 4)),
     check(f"SM13 Ohya equals classical mutual p={prob}, q={q}",
           sp.simplify(binary_ohya(prob, q) - classical_mi(prob, q)) == 0)
 
-# 数値: p=1/2, q=1/4。相互情報は log2 - h2(1/4)（自然対数）
+# Numeric value at p=1/2, q=1/4: mutual information log(2) - h2(1/4), natural logarithm.
 mi_num = binary_ohya(sp.Rational(1, 2), sp.Rational(1, 4))
 expect_mi = sp.log(2) - (-sp.Rational(1, 4) * sp.log(sp.Rational(1, 4)) - sp.Rational(3, 4) * sp.log(sp.Rational(3, 4)))
 check("SM14 numeric mutual p=1/2 q=1/4", sp.simplify(mi_num - expect_mi) == 0)
 print("SM14 value", mi_num, "float", float(mi_num))
 
-# --- KMS（有限次元） -------------------------------------------------------
+# Finite-dimensional KMS condition.
 beta = sp.symbols("beta", positive=True)
 H = sp.Matrix([[1, sp.Rational(1, 2)], [sp.Rational(1, 2), 2]])
 rho = sp.simplify(sp.exp(-beta * H) / sp.trace(sp.exp(-beta * H)))
@@ -184,11 +182,11 @@ lhs = sp.simplify(sp.trace(rho * A * alpha))
 rhs = sp.simplify(sp.trace(rho * B * A))
 check("SM15 finite-dimensional KMS for a nondiagonal Hamiltonian",
       sp.simplify(lhs - rhs) == 0)
-# 具体 β=1 でも数値一致
+# The same identity at beta=1.
 check("SM16 KMS at beta=1",
       sp.simplify((lhs - rhs).subs(beta, 1)) == 0)
 
-# --- 振幅減衰 GKSL ---------------------------------------------------------
+# Amplitude-damping GKSL generator.
 gamma = sp.symbols("gamma", positive=True)
 sm = sp.Matrix([[0, 0], [1, 0]])  # |g><e|
 sp_ = sm.H
@@ -206,9 +204,9 @@ check("SM18 excited population decays as -gamma pe",
 check("SM19 ground population gains gamma pe",
       sp.simplify(Ld[1, 1] - gamma * pe) == 0)
 
-# Kraus 族の t=0 での微分が L に一致。p(t)=1-e^{-γt}
+# The t-derivative at 0 of the Kraus channel equals the Lindblad generator. p(t)=1-exp(-gamma t).
 t = sp.symbols("t", real=True)
-# E0 は e^{-γt/2}、E1 E1† は p=1-e^{-γt} で書いてから微分する。
+# Differentiate E0 = exp(-gamma t/2) and the jump weight p = 1-exp(-gamma t).
 E0 = sp.Matrix([[sp.exp(-gamma * t / 2), 0], [0, 1]])
 rho0 = sp.Matrix([[sp.Rational(2, 5), sp.Rational(1, 7)], [sp.Rational(1, 7), sp.Rational(3, 5)]])
 pt = 1 - sp.exp(-gamma * t)
@@ -219,7 +217,7 @@ deriv = sp.simplify(sp.diff(chan, t).subs(t, 0))
 check("SM20 Kraus derivative at 0 equals Lindblad generator",
       sp.simplify(deriv - lindblad(rho0)) == sp.zeros(2))
 
-# --- Moyal の古典極限 ------------------------------------------------------
+# Classical limit of the Moyal commutator.
 u, v, hbar = sp.symbols("u v hbar")
 def moyal(f, g, N=6):
     f = sp.expand(f)
@@ -248,7 +246,7 @@ check("SM22 Moyal commutator / (I hbar) -> -Poisson for u^2, v^2",
       sp.simplify(comm.subs(hbar, 0) + poisson) == 0)
 print("SM22 leading term", sp.factor(comm))
 
-# 行列の指数関数（準備の章）
+# Matrix exponential of a rotation generator.
 A = sp.Matrix([[0, -1], [1, 0]])
 tt = sp.symbols("tt")
 rot = sp.Matrix([[sp.cos(tt), -sp.sin(tt)], [sp.sin(tt), sp.cos(tt)]])
