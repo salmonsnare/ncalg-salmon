@@ -117,6 +117,10 @@ a few explicit normal forms, matrices, or numeric values. `wigner_symbols.py`
 prints the closed forms of the oscillator Wigner functions and the truncated
 thermal trace.
 
+## License
+
+MIT. Copyright 2026 Tadachika Oki. See [LICENSE](LICENSE).
+
 ## Tests and API docs
 
 ```bash
