@@ -1,0 +1,772 @@
+"""Statistical mechanics and stochastic mechanics.
+
+Vacuum moments of the shift, the semicircle law, birth-death generators,
+von Neumann and Umegaki entropy, Ohya mutual entropy, finite-dimensional KMS
+states, the amplitude-damping generator, Wigner functions, and the free
+Gaussian wave packet.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import sympy as sp
+
+from ncalg.representations import expm
+
+
+def catalan(n):
+    """Catalan number ``C_n = binom(2n, n) / (n + 1)``.
+
+    Parameters
+    ----------
+    n : int
+        Nonnegative index.
+
+    Returns
+    -------
+    sympy.Integer
+        Exact value. Even vacuum moments of ``S + S*`` equal these numbers.
+    """
+    return sp.binomial(2 * n, n) / (n + 1)
+
+
+def catalan_int(n):
+    """Catalan number as a Python int.
+
+    Parameters
+    ----------
+    n : int
+        Nonnegative index.
+
+    Returns
+    -------
+    int
+    """
+    return math.comb(2 * n, n) // (n + 1)
+
+
+def vacuum_moment(steps):
+    """Amplitude of ``(S + S*)^{steps}`` on the vacuum.
+
+    ``S`` raises the index and ``S*`` lowers it, killing 0. Even moments are
+    Catalan numbers and odd moments vanish.
+
+    Parameters
+    ----------
+    steps : int
+        Number of steps.
+
+    Returns
+    -------
+    sympy.Integer
+        Amplitude at site 0.
+    """
+    state = {0: sp.Integer(1)}
+    for _ in range(steps):
+        nxt = {}
+        for k, amp in state.items():
+            nxt[k + 1] = nxt.get(k + 1, 0) + amp
+            if k >= 1:
+                nxt[k - 1] = nxt.get(k - 1, 0) + amp
+        state = nxt
+    return state.get(0, 0)
+
+
+def semicircle_moment(n):
+    """Moment ``integral_{-2}^{2} x^{2n} sqrt(4-x^2) dx / (2 pi)``.
+
+    For the semicircle of radius 2 this equals the Catalan number ``C_n``.
+
+    Parameters
+    ----------
+    n : int
+        Half the moment order.
+
+    Returns
+    -------
+    sympy.Expr
+        Exact moment.
+    """
+    x = sp.symbols("x")
+    moment = sp.integrate(x ** (2 * n) * sp.sqrt(4 - x**2), (x, -2, 2)) / (2 * sp.pi)
+    return sp.simplify(moment)
+
+
+def birth_death_matrices(dimension, lam=None, mu=None):
+    """Doi–Peliti birth-death generator and the master-equation matrix.
+
+    ``L = lam (a† - 1) a† a + mu (1 - a†) a`` with ``a |n> = n |n-1>`` and
+    ``a† |n> = |n+1>``, truncated at ``dimension``. Away from the cutoff,
+    ``L`` agrees with the master matrix.
+
+    Parameters
+    ----------
+    dimension : int
+        Matrix size.
+    lam, mu : sympy expression, optional
+        Rates. Default symbols ``lam`` and ``mu``, taken positive.
+
+    Returns
+    -------
+    L, M : sympy.Matrix
+        Generator and master matrix.
+    lam, mu : sympy.Expr
+        The rates actually used.
+    """
+    if lam is None or mu is None:
+        lam, mu = sp.symbols("lam mu", positive=True)
+    a = sp.zeros(dimension)
+    ad = sp.zeros(dimension)
+    for n in range(dimension):
+        if n >= 1:
+            a[n - 1, n] = n
+        if n + 1 < dimension:
+            ad[n + 1, n] = 1
+    eye = sp.eye(dimension)
+    generator = lam * (ad - eye) * ad * a + mu * (eye - ad) * a
+    master = sp.zeros(dimension)
+    for n in range(dimension):
+        master[n, n] += -(lam + mu) * n
+        if n >= 1:
+            master[n, n - 1] += lam * (n - 1)
+        if n + 1 < dimension:
+            master[n, n + 1] += mu * (n + 1)
+    return generator, master, lam, mu
+
+
+def birth_death_on_monomial(n, variable, lam, mu):
+    """``(lam x (x - 1) + mu (1 - x)) d/dx`` applied to ``x^n``.
+
+    Parameters
+    ----------
+    n : int
+        Degree. The result is 0 when ``n`` is 0.
+    variable : sympy symbol
+        Coordinate.
+    lam, mu : sympy expression
+        Rates.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    if n == 0:
+        return 0
+    coef = lam * variable * (variable - 1) + mu * (1 - variable)
+    return sp.expand(coef * n * variable ** (n - 1))
+
+
+def birth_death_on_basis(n, lam, mu):
+    """``L |n> = lam n (|n+1> - |n>) + mu n (|n-1> - |n>)`` as a polynomial.
+
+    Parameters
+    ----------
+    n : int
+        Number-basis index.
+    lam, mu : sympy expression
+        Rates.
+
+    Returns
+    -------
+    dict of int to sympy.Expr
+        ``degree -> coefficient``. Empty when ``n`` is 0.
+    """
+    if n == 0:
+        return {}
+    terms = {n + 1: lam * n, n: -lam * n - mu * n}
+    terms[n - 1] = terms.get(n - 1, 0) + mu * n
+    return terms
+
+
+def von_neumann_diag(probabilities):
+    """Entropy ``-sum p log p`` of a diagonal state.
+
+    The logarithm is natural. A zero probability is skipped.
+
+    Parameters
+    ----------
+    probabilities : sequence of sympy expression
+        Nonnegative eigenvalues.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    entropy = 0
+    for p in probabilities:
+        if p != 0:
+            entropy -= p * sp.log(p)
+    return sp.simplify(entropy)
+
+
+def umegaki_diag(state, reference):
+    """Umegaki relative entropy ``sum a log(a/b)`` of two diagonal states.
+
+    On diagonal states this is the classical Kullback–Leibler divergence.
+
+    Parameters
+    ----------
+    state, reference : sequence of sympy expression
+        Eigenvalues, in the same basis.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    total = 0
+    for a, b in zip(state, reference):
+        if a != 0:
+            total += a * sp.log(a / b)
+    return sp.simplify(total)
+
+
+def binary_entropy(prob):
+    """Binary entropy ``-p log p - (1-p) log(1-p)``, or 0 at an endpoint.
+
+    Parameters
+    ----------
+    prob : sympy expression
+        Probability in ``[0, 1]``.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    if prob == 0 or prob == 1:
+        return 0
+    return sp.simplify(-prob * sp.log(prob) - (1 - prob) * sp.log(1 - prob))
+
+
+def binary_symmetric_mutual(prob, flip):
+    """Classical mutual information of a binary symmetric channel.
+
+    Input bias ``prob``, flip probability ``flip``. The output bias is
+    ``r = (1-flip) prob + flip (1-prob)``, and the mutual information is
+    ``H(r) - H(flip)``.
+
+    Parameters
+    ----------
+    prob, flip : sympy expression
+        Input bias and crossover probability.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    r = (1 - flip) * prob + flip * (1 - prob)
+    return sp.simplify(binary_entropy(r) - binary_entropy(flip))
+
+
+def ohya_binary(prob, flip):
+    """Ohya mutual entropy of a diagonal state through a binary symmetric channel.
+
+    When the spectral decomposition is the computational basis, this equals
+    the classical mutual information.
+
+    Parameters
+    ----------
+    prob, flip : sympy expression
+        Input bias and crossover probability.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    r = (1 - flip) * prob + flip * (1 - prob)
+
+    def rel(out, ref):
+        return out[0] * sp.log(out[0] / ref[0]) + out[1] * sp.log(out[1] / ref[1])
+
+    return sp.simplify(
+        prob * rel([(1 - flip), flip], [r, 1 - r]) + (1 - prob) * rel([flip, (1 - flip)], [r, 1 - r])
+    )
+
+
+def kms_difference(hamiltonian, left, right, beta):
+    """``Tr(rho A alpha(B)) - Tr(rho B A)`` for the Gibbs state ``rho``.
+
+    ``alpha(B) = exp(-beta H) B exp(beta H)``. The difference is zero when
+    the KMS condition holds.
+
+    Parameters
+    ----------
+    hamiltonian, left, right : sympy.Matrix
+        Hamiltonian and the two observables.
+    beta : sympy expression
+        Inverse temperature.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    rho = sp.simplify(sp.exp(-beta * hamiltonian) / sp.trace(sp.exp(-beta * hamiltonian)))
+    evolved = sp.simplify(sp.exp(-beta * hamiltonian) * right * sp.exp(beta * hamiltonian))
+    lhs = sp.simplify(sp.trace(rho * left * evolved))
+    rhs = sp.simplify(sp.trace(rho * right * left))
+    return sp.simplify(lhs - rhs)
+
+
+def amplitude_damping_generator(density, gamma):
+    """Lindblad generator of amplitude damping. The excited state is first.
+
+    ``L(rho) = gamma (sm rho sm† - 1/2 {sm† sm, rho})`` with ``sm = |g><e|``.
+
+    Parameters
+    ----------
+    density : sympy.Matrix
+        2 by 2 density matrix. Index 0 is the excited state.
+    gamma : sympy expression
+        Decay rate.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    sm = sp.Matrix([[0, 0], [1, 0]])
+    number = sm.H * sm
+    return sp.simplify(
+        gamma * (sm * density * sm.H - sp.Rational(1, 2) * (number * density + density * number))
+    )
+
+
+def amplitude_damping_kraus_derivative(density, gamma):
+    """Derivative at time 0 of the amplitude-damping channel, minus the generator.
+
+    ``E0 = diag(exp(-gamma t/2), 1)`` and the jump contributes
+    ``(1 - exp(-gamma t)) rho_{00} |g><g|``. The difference is zero when the
+    derivative equals :func:`amplitude_damping_generator`.
+
+    Parameters
+    ----------
+    density : sympy.Matrix
+        State at which the derivative is taken.
+    gamma : sympy expression
+        Rate.
+
+    Returns
+    -------
+    sympy.Matrix
+    """
+    t = sp.symbols("t", real=True)
+    e0 = sp.Matrix([[sp.exp(-gamma * t / 2), 0], [0, 1]])
+    pt = 1 - sp.exp(-gamma * t)
+    jump = pt * density[0, 0] * sp.Matrix([[0, 0], [0, 1]])
+    channel = sp.simplify(e0 * density * e0 + jump)
+    deriv = sp.simplify(sp.diff(channel, t).subs(t, 0))
+    return sp.simplify(deriv - amplitude_damping_generator(density, gamma))
+
+
+def rotation_exponential(angle):
+    """``exp(t [[0, -1], [1, 0]])`` minus the plane rotation by ``t``.
+
+    Parameters
+    ----------
+    angle : sympy expression
+        The scalar ``t``.
+
+    Returns
+    -------
+    sympy.Matrix
+        The zero matrix when the closed form holds.
+    """
+    generator = sp.Matrix([[0, -1], [1, 0]])
+    closed = sp.Matrix([[sp.cos(angle), -sp.sin(angle)], [sp.sin(angle), sp.cos(angle)]])
+    return sp.simplify(sp.exp(angle * generator).rewrite(sp.cos) - closed)
+
+
+def wigner(psi, q, p, y, deformation):
+    """Wigner function of a wavefunction of ``q``.
+
+    ``W(q, p) = 1/(pi hbar) integral conjugate(psi(q+y)) psi(q-y)
+    exp(2 I p y / hbar) dy``.
+
+    Parameters
+    ----------
+    psi : sympy expression
+        Wavefunction of ``q``.
+    q, p, y : sympy symbol
+        Position, momentum, and the integration variable.
+    deformation : sympy expression
+        Positive ``hbar``.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    integrand = (
+        sp.conjugate(psi.subs(q, q + y))
+        * psi.subs(q, q - y)
+        * sp.exp(2 * sp.I * p * y / deformation)
+    )
+    return sp.simplify(sp.integrate(sp.expand(integrand), (y, -sp.oo, sp.oo)) / (sp.pi * deformation))
+
+
+def harmonic_wigner():
+    """Wigner functions of the oscillator ground state and the first excited state.
+
+    Returns
+    -------
+    W0, W1, W0_expect, W1_expect : sympy.Expr
+        Computed transforms and the closed forms.
+    q, p, hb : sympy.Symbol
+        Position, momentum, and ``hbar``.
+    """
+    q, p, y = sp.symbols("q p y", real=True)
+    hb = sp.symbols("hbar", positive=True)
+    psi0 = (1 / (sp.pi * hb)) ** sp.Rational(1, 4) * sp.exp(-(q**2) / (2 * hb))
+    psi1 = sp.sqrt(2 / hb) * q * psi0
+    w0 = wigner(psi0, q, p, y, hb)
+    w1 = wigner(psi1, q, p, y, hb)
+    w0_expect = (1 / (sp.pi * hb)) * sp.exp(-(q**2 + p**2) / hb)
+    w1_expect = (2 * (q**2 + p**2) - hb) * sp.exp(-(q**2 + p**2) / hb) / (sp.pi * hb**2)
+    return w0, w1, w0_expect, w1_expect, q, p, hb
+
+
+def free_gaussian():
+    """Free Gaussian packet ``(a/pi)^{1/4} beta^{-1/2} exp(-x^2 / (2 beta))``.
+
+    ``beta = a + I hbar t / m``.
+
+    Returns
+    -------
+    psi : sympy.Expr
+    m, a, t, x, hb : sympy.Symbol
+    """
+    m, a = sp.symbols("m a", positive=True)
+    t, x = sp.symbols("t x", real=True)
+    hb = sp.symbols("hbar", positive=True)
+    beta = a + sp.I * hb * t / m
+    psi = (a / sp.pi) ** sp.Rational(1, 4) * beta ** (-sp.Rational(1, 2)) * sp.exp(-(x**2) / (2 * beta))
+    return psi, m, a, t, x, hb
+
+
+def schrodinger_residual(t_value, x_value):
+    """Absolute residual of the free Schrödinger equation at one point.
+
+    Mass, ``hbar``, and the width are 1.
+
+    Parameters
+    ----------
+    t_value, x_value : number
+        Point ``(t, x)``.
+
+    Returns
+    -------
+    float
+    """
+    psi, m, width, t, x, hb = free_gaussian()
+    point = {m: 1, hb: 1, width: 1, t: t_value, x: x_value}
+    left = sp.N((sp.I * hb * sp.diff(psi, t)).subs(point), 30)
+    right = sp.N((-(hb**2) / (2 * m) * sp.diff(psi, x, 2)).subs(point), 30)
+    return abs(left - right)
+
+
+def nelson_residuals(t_value, x_value):
+    """Residuals of the continuity equation and the quantum Hamilton–Jacobi equation.
+
+    The phase is ``hbar * Im log psi`` and the quantum potential is
+    ``-(hbar^2 / 2m) (sqrt(rho))'' / sqrt(rho)``. Mass, ``hbar``, and the
+    width are 1.
+
+    Parameters
+    ----------
+    t_value, x_value : number
+        Point ``(t, x)``.
+
+    Returns
+    -------
+    tuple of float
+        ``(continuity residual, Hamilton–Jacobi residual)``.
+    """
+    psi, m, width, t, x, hb = free_gaussian()
+    point = {m: 1, hb: 1, width: 1, t: t_value, x: x_value}
+
+    def ev(expr):
+        return complex(sp.N(expr.subs(point), 30))
+
+    rho = sp.simplify(psi * sp.conjugate(psi))
+    phase = hb * sp.im(sp.log(psi))
+    velocity = sp.diff(phase, x) / m
+    continuity = sp.diff(rho, t) + sp.diff(rho * velocity, x)
+    sqrt_rho = sp.sqrt(rho)
+    quantum_potential = -(hb**2) / (2 * m) * sp.diff(sqrt_rho, x, 2) / sqrt_rho
+    jacobi = sp.diff(phase, t) + sp.diff(phase, x) ** 2 / (2 * m) + quantum_potential
+    return abs(ev(continuity)), abs(ev(jacobi))
+
+
+def ground_uncertainty(deformation=1.7):
+    """``sqrt(<x^2><p^2>)`` for the oscillator ground state.
+
+    The two-dimensional corner is exact because ``a|0> = 0``. The product
+    equals ``hbar/2``.
+
+    Parameters
+    ----------
+    deformation : float, optional
+        ``hbar``. Default ``1.7``.
+
+    Returns
+    -------
+    tuple of float
+        ``(product of deviations, hbar/2)``.
+    """
+    lowering = np.zeros((2, 2), dtype=complex)
+    lowering[0, 1] = 1.0
+    raising = lowering.conj().T
+    position = np.sqrt(deformation / 2) * (lowering + raising)
+    momentum = -1j * np.sqrt(deformation / 2) * (lowering - raising)
+    vacuum = np.array([1.0, 0.0], dtype=complex)
+    dx2 = np.vdot(vacuum, position @ position @ vacuum).real
+    dp2 = np.vdot(vacuum, momentum @ momentum @ vacuum).real
+    return float(np.sqrt(dx2 * dp2)), float(deformation / 2)
+
+
+def oscillator_kms(dimension, frequency, beta):
+    """Truncated oscillator Gibbs state and the KMS identity for ``a`` and ``a†``.
+
+    The Hamiltonian is diagonal with entries ``frequency * n``. Also returns
+    the infinite-mode occupation ``1/(exp(beta * frequency) - 1)``.
+
+    Parameters
+    ----------
+    dimension : int
+        Number of levels kept, starting at 0.
+    frequency, beta : float
+        Oscillator frequency and inverse temperature.
+
+    Returns
+    -------
+    lhs, rhs, nbar : float
+        ``phi(a alpha(a†))``, ``phi(a† a)``, and the infinite-mode occupation.
+    """
+    energies = frequency * np.arange(dimension)
+    weights = np.exp(-beta * energies)
+    weights = weights / weights.sum()
+    rho = np.diag(weights)
+    lowering = np.diag(np.sqrt(np.arange(1, dimension)), 1)
+    raising = lowering.T
+    phase = np.diag(np.exp(-beta * energies))
+    phase_up = np.diag(np.exp(beta * energies))
+    evolved = phase @ raising @ phase_up
+    lhs = np.trace(rho @ lowering @ evolved)
+    rhs = np.trace(rho @ raising @ lowering)
+    nbar = 1 / (np.exp(beta * frequency) - 1)
+    return lhs, rhs, nbar
+
+
+def amplitude_damping_choi(gamma, time):
+    """Eigenvalues of the Choi matrix of amplitude damping.
+
+    The excited state is the first basis vector. The jump probability is
+    ``1 - exp(-gamma * time)``. Nonnegative eigenvalues mean the channel is
+    completely positive.
+
+    Parameters
+    ----------
+    gamma, time : float
+        Rate and time.
+
+    Returns
+    -------
+    numpy.ndarray
+        Real eigenvalues, ascending.
+    """
+    prob = 1 - np.exp(-gamma * time)
+    e0 = np.array([[np.exp(-gamma * time / 2), 0], [0, 1]], dtype=complex)
+    e1 = np.array([[0, 0], [np.sqrt(prob), 0]], dtype=complex)
+
+    def channel(rho):
+        return e0 @ rho @ e0.conj().T + e1 @ rho @ e1.conj().T
+
+    choi = np.zeros((4, 4), dtype=complex)
+    for i in range(2):
+        for j in range(2):
+            matrix_unit = np.zeros((2, 2), dtype=complex)
+            matrix_unit[i, j] = 1
+            choi[2 * i : 2 * i + 2, 2 * j : 2 * j + 2] = channel(matrix_unit)
+    return np.linalg.eigvalsh(choi)
+
+
+def ohya_binary_matrix(prob, flip):
+    """Ohya mutual entropy from diagonal matrices, and the classical value.
+
+    Both matrices are diagonal, so the relative entropy is the
+    Kullback–Leibler divergence of the diagonals.
+
+    Parameters
+    ----------
+    prob, flip : float
+        Input bias and crossover probability.
+
+    Returns
+    -------
+    tuple of float
+        ``(Ohya value, classical mutual information)``.
+    """
+    e0 = np.diag([1.0, 0.0])
+    e1 = np.diag([0.0, 1.0])
+
+    def channel(matrix):
+        d0 = matrix[0, 0]
+        d1 = matrix[1, 1]
+        return np.diag([(1 - flip) * d0 + flip * d1, flip * d0 + (1 - flip) * d1])
+
+    rho = np.diag([prob, 1 - prob])
+    sigma_e = prob * np.kron(e0, channel(e0)) + (1 - prob) * np.kron(e1, channel(e1))
+    sigma_0 = np.kron(rho, channel(rho))
+    total = 0.0
+    for a, b in zip(np.diag(sigma_e).real, np.diag(sigma_0).real):
+        if a > 1e-15:
+            total += a * np.log(a / b)
+    r = (1 - flip) * prob + flip * (1 - prob)
+
+    def h2(z):
+        if z <= 0 or z >= 1:
+            return 0.0
+        return -z * np.log(z) - (1 - z) * np.log(1 - z)
+
+    return total, h2(r) - h2(flip)
+
+
+def lindblad_superoperator(hamiltonian, operators, rates):
+    """Column-stacked Liouvillian of ``-i[H, rho] + sum rate_k L_k``.
+
+    Vectorisation is Fortran order, so ``vec(A X B) = (B^T ⊗ A) vec(X)``.
+    A negative rate is a control that leaves the completely positive cone.
+
+    Parameters
+    ----------
+    hamiltonian : numpy.ndarray
+        Hamiltonian.
+    operators : sequence of numpy.ndarray
+        Jump operators.
+    rates : sequence of float
+        Rates.
+
+    Returns
+    -------
+    numpy.ndarray
+        Superoperator. Shape ``(4, 4)`` when the matrices are 2 by 2.
+    """
+    dim = hamiltonian.shape[0]
+    eye = np.eye(dim)
+    superoperator = -1j * (np.kron(eye, hamiltonian) - np.kron(hamiltonian.T, eye))
+    for jump, rate in zip(operators, rates):
+        ld = jump.conj().T @ jump
+        superoperator = superoperator + rate * (
+            np.kron(jump.conj(), jump) - 0.5 * np.kron(eye, ld) - 0.5 * np.kron(ld.T, eye)
+        )
+    return superoperator
+
+
+def choi_from_superoperator(superoperator, dim=2):
+    """Choi matrix of a superoperator stored in Fortran vectorisation.
+
+    Parameters
+    ----------
+    superoperator : numpy.ndarray
+        Shape ``(dim**2, dim**2)``.
+    dim : int, optional
+        Matrix size. Default 2.
+
+    Returns
+    -------
+    numpy.ndarray
+    """
+    choi = np.zeros((dim * dim, dim * dim), dtype=complex)
+    for i in range(dim):
+        for j in range(dim):
+            matrix_unit = np.zeros((dim, dim), dtype=complex)
+            matrix_unit[i, j] = 1
+            image = (superoperator @ matrix_unit.reshape(-1, order="F")).reshape(dim, dim, order="F")
+            choi += np.kron(matrix_unit, image)
+    return choi
+
+
+def gibbs_state(hamiltonian, beta):
+    """Density matrix ``exp(-beta H) / Tr exp(-beta H)``.
+
+    Parameters
+    ----------
+    hamiltonian : numpy.ndarray
+        Hermitian Hamiltonian.
+    beta : float
+        Inverse temperature.
+
+    Returns
+    -------
+    numpy.ndarray
+    """
+    rho = expm(-beta * np.asarray(hamiltonian, dtype=complex))
+    return rho / np.trace(rho)
+
+
+def modular_automorphism(hamiltonian, observable, beta):
+    """``exp(-beta H) B exp(beta H)``.
+
+    Parameters
+    ----------
+    hamiltonian, observable : numpy.ndarray
+        Hamiltonian and observable.
+    beta : float
+        Inverse temperature.
+
+    Returns
+    -------
+    numpy.ndarray
+    """
+    h = np.asarray(hamiltonian, dtype=complex)
+    return expm(-beta * h) @ observable @ expm(beta * h)
+
+
+def relative_entropy_matrices(state, reference):
+    """Umegaki relative entropy ``Tr rho log rho - Tr rho log sigma``.
+
+    ``reference`` is assumed positive definite.
+
+    Parameters
+    ----------
+    state, reference : numpy.ndarray
+        Density matrices.
+
+    Returns
+    -------
+    float
+    """
+    wr, vr = np.linalg.eigh(state)
+    ws, vs = np.linalg.eigh(reference)
+    log_state = vr @ np.diag(np.where(wr > 1e-15, np.log(np.where(wr > 1e-15, wr, 1)), 0)) @ vr.conj().T
+    log_ref = vs @ np.diag(np.log(ws)) @ vs.conj().T
+    return float(np.real(np.trace(state @ log_state) - np.trace(state @ log_ref)))
+
+
+def moyal_constant_term(f, g, deformation, left, right, max_order):
+    """Constant term of a truncated Moyal product.
+
+    Parameters
+    ----------
+    f, g : sympy expression
+        Polynomials.
+    deformation : sympy expression
+        ``hbar``.
+    left, right : sympy symbol
+        Coordinates.
+    max_order : int
+        Highest bidifferential order.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    alpha = -sp.I * deformation / 2
+    beta = sp.I * deformation / 2
+    acc = 0
+    for n in range(max_order + 1):
+        for k in range(n + 1):
+            fd = sp.diff(f, left, n - k, right, k)
+            gd = sp.diff(g, right, n - k, left, k)
+            term = alpha ** (n - k) * beta**k * sp.binomial(n, k) / sp.factorial(n) * fd * gd
+            acc += sp.simplify(term.subs({left: 0, right: 0}))
+    return sp.expand(acc)

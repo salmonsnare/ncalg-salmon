@@ -1,0 +1,3 @@
+# Statistical mechanics
+
+::: ncalg.statmech

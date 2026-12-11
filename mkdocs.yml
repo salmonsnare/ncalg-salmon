@@ -1,0 +1,30 @@
+site_name: ncalg-salmon
+site_description: Noncommutative polynomials, rewriting, star products, and matrix models.
+docs_dir: docs
+
+theme:
+  name: readthedocs
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          options:
+            docstring_style: numpy
+            show_root_heading: true
+            show_source: false
+            members_order: source
+            merge_init_into_class: true
+
+nav:
+  - Overview: index.md
+  - Topics: topics.md
+  - API:
+      - Polynomials: api/poly.md
+      - Rewriting: api/rewrite.md
+      - Algebras: api/algebras.md
+      - Representations: api/representations.md
+      - Star products: api/moyal.md
+      - Calculus and Clifford: api/category.md
+      - Statistical mechanics: api/statmech.md
