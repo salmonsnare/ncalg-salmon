@@ -11,22 +11,38 @@ from __future__ import annotations
 from fractions import Fraction
 from itertools import product
 
-from ncalg.poly import NCPoly, add, word
+import sympy as sp
+
+from ncalg.poly import (
+    NCPoly,
+    _add_coeff,
+    _as_coeff,
+    _is_zero,
+    _mul_coeff,
+    add,
+    word,
+)
 
 
 def _as_rules(rules):
     out = {}
     for lhs, rhs in rules.items():
         terms = rhs.terms if isinstance(rhs, NCPoly) else rhs
-        out[lhs] = {w: Fraction(c) for w, c in terms.items()}
+        converted = {}
+        for w, c in terms.items():
+            coeff = _as_coeff(c)
+            if not _is_zero(coeff):
+                converted[w] = coeff
+        out[lhs] = converted
     return out
 
 
 def _dict_add(left, right, coeff=1):
     acc = dict(left)
+    coeff = _as_coeff(coeff)
     for w, a in right.items():
-        total = acc.get(w, 0) + coeff * a
-        if total == 0:
+        total = _add_coeff(acc.get(w, Fraction(0)), _mul_coeff(coeff, _as_coeff(a)))
+        if _is_zero(total):
             acc.pop(w, None)
         else:
             acc[w] = total
@@ -38,27 +54,55 @@ def _dict_mul(left, right):
     for w1, a in left.items():
         for w2, b in right.items():
             w = w1 + w2
-            total = acc.get(w, 0) + a * b
-            if total == 0:
+            product = _mul_coeff(_as_coeff(a), _as_coeff(b))
+            total = _add_coeff(acc.get(w, Fraction(0)), product)
+            if _is_zero(total):
                 acc.pop(w, None)
             else:
                 acc[w] = total
     return acc
 
 
+def _as_matrix_entry(value):
+    """Convert a nullspace matrix entry to ``Fraction``, or raise ``TypeError``."""
+    if isinstance(value, Fraction):
+        return value
+    if isinstance(value, int):
+        return Fraction(value)
+    if isinstance(value, sp.Rational):
+        return Fraction(int(value.p), int(value.q))
+    if isinstance(value, sp.Basic):
+        expanded = sp.expand(value)
+        if expanded.is_Rational:
+            return Fraction(int(expanded.p), int(expanded.q))
+        raise TypeError(
+            "solve_nullspace requires rational matrix entries; "
+            f"got symbolic value {value!r}. Specialize symbolic coefficients first."
+        )
+    try:
+        return Fraction(value)
+    except (TypeError, ValueError) as exc:
+        raise TypeError(
+            "solve_nullspace requires rational matrix entries; "
+            f"got {type(value).__name__}: {value!r}"
+        ) from exc
+
+
 class Rewriter:
     """Term rewriting system on noncommutative polynomials.
 
     Rules are applied at the first matching factor, and the result is reduced
-    recursively. Fully reduced words are cached.
+    recursively. Fully reduced words are cached. Rule coefficients may be
+    rational or symbolic; see :class:`~ncalg.poly.NCPoly`.
 
     Parameters
     ----------
     rules : dict of str to NCPoly or dict
         Each key is a word to be replaced. The value is the polynomial it
-        rewrites to. Words on the right are expected to be smaller than the
-        left-hand side in the monomial order of that algebra, so reduction
-        terminates.
+        rewrites to. Coefficients follow the same convention as
+        :class:`~ncalg.poly.NCPoly`. Words on the right are expected to be
+        smaller than the left-hand side in the monomial order of that
+        algebra, so reduction terminates.
 
     Examples
     --------
@@ -82,8 +126,9 @@ class Rewriter:
 
         Returns
         -------
-        dict of str to Fraction
-            Reduced polynomial. Cached.
+        dict of str to coefficient
+            Reduced polynomial. Rational coefficients are ``Fraction``.
+            Cached.
         """
         if text in self.cache:
             return self.cache[text]
@@ -326,10 +371,15 @@ class QuotientAlgebra:
 def solve_nullspace(rows, ncols):
     """Right nullspace of a rational matrix, by Gaussian elimination.
 
+    Symbolic matrix entries are not supported. Pass rational values, or
+    specialize parameters before calling this function.
+
     Parameters
     ----------
     rows : sequence of sequence of rational
         Matrix stored by rows. Each row must have length ``ncols``.
+        Entries must convert to ``Fraction``. A symbolic entry raises
+        ``TypeError``.
     ncols : int
         Number of columns.
 
@@ -338,8 +388,13 @@ def solve_nullspace(rows, ncols):
     list of list of Fraction
         One vector for each free variable. The free coordinate is 1 and each
         pivot coordinate is the solved value.
+
+    Raises
+    ------
+    TypeError
+        If any entry is symbolic or otherwise not rational.
     """
-    matrix = [[Fraction(v) for v in row] for row in rows]
+    matrix = [[_as_matrix_entry(v) for v in row] for row in rows]
     pivots = []
     row_index = 0
     for col in range(ncols):
@@ -369,6 +424,9 @@ def solve_nullspace(rows, ncols):
 def centralizer(algebra, maxlen, generators):
     """Basis of normal polynomials of length at most ``maxlen`` commuting with each generator.
 
+    The linear algebra is rational. If a reduced commutator has a symbolic
+    coefficient, ``TypeError`` is raised. Specialize parameters first.
+
     Parameters
     ----------
     algebra : QuotientAlgebra
@@ -384,6 +442,11 @@ def centralizer(algebra, maxlen, generators):
         Normal words of length at most ``maxlen``, in column order.
     vectors : list of list of Fraction
         Nullspace basis. A vector ``(c_w)`` is the element ``sum c_w w``.
+
+    Raises
+    ------
+    TypeError
+        If a reduced commutator has a symbolic coefficient.
     """
     basis = algebra.normal_words(maxlen)
     columns = []
@@ -396,7 +459,13 @@ def centralizer(algebra, maxlen, generators):
             rows.append([col[gen_index].get(key, 0) for col in columns])
     if not rows:
         rows = [[0] * len(basis)]
-    return basis, solve_nullspace(rows, len(basis))
+    try:
+        return basis, solve_nullspace(rows, len(basis))
+    except TypeError as exc:
+        raise TypeError(
+            "centralizer requires rational coefficients in the reduced "
+            "commutators; specialize symbolic parameters first"
+        ) from exc
 
 
 def count_normal_by_length(algebra, maxlen):

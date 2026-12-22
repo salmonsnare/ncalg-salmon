@@ -1,8 +1,10 @@
 # ncalg
 
 `ncalg` computes in free algebras and in the quotients obtained by imposing
-commutation relations. Coefficients are rational. Words are strings of
-one-character generators.
+commutation relations. Coefficients may be rational or symbolic (SymPy
+expressions). Exact rationals are stored as `fractions.Fraction`. A
+coefficient is treated as zero when `sympy.expand(c) == 0`. Words are
+strings of one-character generators.
 
 ```python
 from ncalg import weyl_a1, word, comm, format_poly

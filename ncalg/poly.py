@@ -1,33 +1,121 @@
 """Free associative algebra: noncommutative polynomials on a finite alphabet.
 
 Words are Python strings. Each generator is one character. The empty word is
-the unit. Coefficients are rational numbers.
+the unit. Coefficients may be rational numbers or SymPy expressions.
+
+Exact rational coefficients are stored as :class:`fractions.Fraction`.
+Symbolic coefficients are stored as expanded SymPy expressions. A coefficient
+is treated as zero, and the corresponding term is omitted, when
+``sympy.expand(c) == 0``. Identities that ``expand`` does not detect, such as
+``sin(x)**2 + cos(x)**2 - 1``, are kept.
 """
 
 from __future__ import annotations
 
 from fractions import Fraction
 
+import sympy as sp
 
-def _fraction(c):
+
+def _from_rational_sympy(value):
+    return Fraction(int(value.p), int(value.q))
+
+
+def _as_coeff(c):
+    """Convert ``c`` to a stored coefficient.
+
+    ``int``, ``Fraction``, and ``sympy.Rational`` become ``Fraction``.
+    Other SymPy expressions are expanded. A value that expands to zero
+    becomes ``Fraction(0)``; callers omit that term.
+    """
     if isinstance(c, Fraction):
         return c
-    return Fraction(c)
+    if isinstance(c, int):
+        return Fraction(c)
+    if isinstance(c, sp.Rational):
+        return _from_rational_sympy(c)
+    if isinstance(c, sp.Basic):
+        expanded = sp.expand(c)
+        if expanded == 0:
+            return Fraction(0)
+        if expanded.is_Rational:
+            return _from_rational_sympy(expanded)
+        return expanded
+    try:
+        return Fraction(c)
+    except (TypeError, ValueError):
+        pass
+    try:
+        return _as_coeff(sp.sympify(c))
+    except (sp.SympifyError, TypeError, ValueError) as exc:
+        raise TypeError(
+            "coefficients must be int, Fraction, sympy.Rational, or a SymPy "
+            f"expression; got {type(c).__name__}: {c!r}"
+        ) from exc
+
+
+def _is_zero(c):
+    """Return whether ``c`` is zero under the package convention.
+
+    Rational values use equality with zero. Other values are zero when
+    ``sympy.expand(c) == 0``.
+    """
+    if isinstance(c, Fraction) or isinstance(c, int):
+        return c == 0
+    return sp.expand(c) == 0
+
+
+def _to_sympy(c):
+    if isinstance(c, Fraction):
+        return sp.Rational(c.numerator, c.denominator)
+    return c
+
+
+def _add_coeff(left, right):
+    if isinstance(left, Fraction) and isinstance(right, Fraction):
+        return left + right
+    return _as_coeff(_to_sympy(left) + _to_sympy(right))
+
+
+def _mul_coeff(left, right):
+    if isinstance(left, Fraction) and isinstance(right, Fraction):
+        return left * right
+    return _as_coeff(_to_sympy(left) * _to_sympy(right))
+
+
+def _format_coeff(coeff):
+    text = str(coeff)
+    if isinstance(coeff, (Fraction, int)):
+        return text
+    if getattr(coeff, "is_Add", False) or " + " in text or " - " in text:
+        return f"({text})"
+    return text
+
+
+def _subs_mapping(mapping):
+    converted = {}
+    for key, value in mapping.items():
+        converted[sp.symbols(key) if isinstance(key, str) else key] = value
+    return converted
 
 
 class NCPoly:
     """Polynomial in the free associative algebra.
 
-    A term is a word (a string of generators) with a rational coefficient.
-    The empty word ``""`` denotes the unit. The same representation is used
-    for normal forms in the Weyl, Heisenberg, Toeplitz, and contact Weyl
-    algebras.
+    A term is a word (a string of generators) with a coefficient. Coefficients
+    may be ``int``, ``Fraction``, ``sympy.Rational``, or a SymPy expression.
+    Exact rationals are stored as ``Fraction``. The empty word ``""`` denotes
+    the unit. The same representation is used for normal forms in the Weyl,
+    Heisenberg, Toeplitz, and contact Weyl algebras.
+
+    A coefficient is treated as zero when ``sympy.expand(c) == 0``, and that
+    term is omitted from :attr:`terms`.
 
     Parameters
     ----------
-    terms : mapping of str to rational, optional
-        Dictionary ``word -> coefficient``. Coefficients equal to zero are
-        omitted.
+    terms : mapping of str to coefficient, optional
+        Dictionary ``word -> coefficient``. Coefficients that simplify to
+        zero under the convention above are omitted.
 
     Examples
     --------
@@ -44,9 +132,9 @@ class NCPoly:
                 self._add_term(w, c)
 
     def _add_term(self, word, coeff):
-        coeff = _fraction(coeff)
-        total = self.terms.get(word, Fraction(0)) + coeff
-        if total == 0:
+        coeff = _as_coeff(coeff)
+        total = _add_coeff(self.terms.get(word, Fraction(0)), coeff)
+        if _is_zero(total):
             self.terms.pop(word, None)
         else:
             self.terms[word] = total
@@ -82,12 +170,12 @@ class NCPoly:
         ----------
         word : str
             Word whose coefficient is requested.
-        default : rational, optional
+        default : coefficient, optional
             Value returned when ``word`` is not a term. Default is 0.
 
         Returns
         -------
-        rational
+        coefficient
         """
         return self.terms.get(word, default)
 
@@ -146,6 +234,32 @@ class NCPoly:
     def __str__(self):
         return format_poly(self)
 
+    def subs(self, mapping):
+        """Specialize symbolic coefficients and drop terms that become zero.
+
+        Parameters
+        ----------
+        mapping : dict
+            Substitution of parameters, as accepted by ``sympy.Expr.subs``.
+            String keys are treated as symbol names.
+
+        Returns
+        -------
+        NCPoly
+            Polynomial with substituted coefficients. Exact rational results
+            are stored as ``Fraction``. Terms whose coefficients satisfy
+            ``sympy.expand(c) == 0`` after substitution are omitted.
+
+        Examples
+        --------
+        >>> import sympy as sp
+        >>> from ncalg import word
+        >>> hbar = sp.symbols("hbar")
+        >>> word("", hbar).subs({hbar: 1})
+        1*1
+        """
+        return substitute_coefficients(self, mapping)
+
 
 def word(text="", coeff=1):
     """Monomial ``coeff`` times the word ``text``.
@@ -154,8 +268,9 @@ def word(text="", coeff=1):
     ----------
     text : str, optional
         Word. The empty string is the unit. Each character is one generator.
-    coeff : rational, optional
-        Coefficient. Default is 1.
+    coeff : coefficient, optional
+        Coefficient: ``int``, ``Fraction``, ``sympy.Rational``, or a SymPy
+        expression. Default is 1.
 
     Returns
     -------
@@ -171,7 +286,7 @@ def add(left, right, coeff=1):
     ----------
     left, right : NCPoly or dict
         Polynomials.
-    coeff : rational, optional
+    coeff : coefficient, optional
         Scalar multiplier of ``right``. Default is 1.
 
     Returns
@@ -181,7 +296,7 @@ def add(left, right, coeff=1):
     out = NCPoly(left)
     terms = right.terms if isinstance(right, NCPoly) else right
     for w, a in terms.items():
-        out._add_term(w, coeff * a)
+        out._add_term(w, _mul_coeff(_as_coeff(coeff), _as_coeff(a)))
     return out
 
 
@@ -202,7 +317,7 @@ def mul(left, right):
     out = NCPoly()
     for w1, a in lt.items():
         for w2, b in rt.items():
-            out._add_term(w1 + w2, a * b)
+            out._add_term(w1 + w2, _mul_coeff(_as_coeff(a), _as_coeff(b)))
     return out
 
 
@@ -213,8 +328,9 @@ def scale(poly, coeff):
     ----------
     poly : NCPoly or dict
         Polynomial.
-    coeff : rational
-        Scalar.
+    coeff : coefficient
+        Scalar: ``int``, ``Fraction``, ``sympy.Rational``, or a SymPy
+        expression.
 
     Returns
     -------
@@ -223,7 +339,7 @@ def scale(poly, coeff):
     terms = poly.terms if isinstance(poly, NCPoly) else poly
     out = NCPoly()
     for w, a in terms.items():
-        out._add_term(w, coeff * a)
+        out._add_term(w, _mul_coeff(_as_coeff(coeff), _as_coeff(a)))
     return out
 
 
@@ -267,6 +383,32 @@ def power(poly, exponent, reducer=None):
         out = mul(out, poly)
         if reducer is not None:
             out = reducer.reduce(out)
+    return out
+
+
+def substitute_coefficients(poly, mapping):
+    """Specialize symbolic coefficients of a polynomial.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    mapping : dict
+        Substitution of parameters, as accepted by ``sympy.Expr.subs``.
+        String keys are treated as symbol names.
+
+    Returns
+    -------
+    NCPoly
+        Polynomial with substituted coefficients. See :meth:`NCPoly.subs`.
+    """
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    replacements = _subs_mapping(mapping)
+    out = NCPoly()
+    for w, c in terms.items():
+        coeff = _as_coeff(c)
+        value = coeff if isinstance(coeff, Fraction) else coeff.subs(replacements)
+        out._add_term(w, value)
     return out
 
 
@@ -337,7 +479,9 @@ def format_poly(poly):
 
     Terms are ordered by increasing word length, then lexicographically.
     A negative coefficient is printed inside its term, so the separator is
-    always `` + ``.
+    always `` + ``. Rational coefficients keep the historical form, for
+    example ``1*1 + 1*xd``. A symbolic coefficient that is a sum is wrapped
+    in parentheses.
 
     Parameters
     ----------
@@ -354,7 +498,7 @@ def format_poly(poly):
         return "0"
     parts = []
     for w in sorted(terms, key=lambda s: (len(s), s)):
-        parts.append(f"{terms[w]}*{w or '1'}")
+        parts.append(f"{_format_coeff(terms[w])}*{w or '1'}")
     return " + ".join(parts)
 
 
