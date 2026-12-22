@@ -39,6 +39,25 @@ print(format_poly(A.reduce(comm(word("d"), word("xx")))))
 `[d, x] = 1`, and the normal form puts `x` to the left of `d`.
 `format_poly` prints the unit as `1`.
 
+A parameter can appear as a coefficient. Specializing it recovers the
+rational Weyl algebra:
+
+```python
+import sympy as sp
+from ncalg import Rewriter, word, format_poly
+
+hbar = sp.symbols("hbar")
+R = Rewriter({"dx": {"xd": 1, "": hbar}})
+normal = R.reduce(word("dxx"))
+print(format_poly(normal))
+print(format_poly(normal.subs({hbar: 1})))
+```
+
+```text
+2*hbar*x + 1*xxd
+2*x + 1*xxd
+```
+
 The Heisenberg algebra is the same idea with `[X, Y] = Z` and `Z` central:
 
 ```python
@@ -65,7 +84,7 @@ print(sp.factor(moyal(u, v) - moyal(v, u)))
 
 | Path | Contents |
 | --- | --- |
-| `ncalg/poly.py` | Free algebra: words, product, commutator |
+| `ncalg/poly.py` | Free algebra: words, product, commutator, symbolic coefficients |
 | `ncalg/rewrite.py` | Rewriting, overlaps, diamond lemma, rational nullspace |
 | `ncalg/algebras.py` | Weyl, Heisenberg, Toeplitz, contact, Laurent |
 | `ncalg/representations.py` | Differential operators, shifts, truncated matrices |
@@ -73,7 +92,8 @@ print(sp.factor(moyal(u, v) - moyal(v, u)))
 | `ncalg/category.py` | Calculus operators, Pauli matrices, Casimir, derivations |
 | `ncalg/statmech.py` | Catalan moments, entropy, KMS, GKSL, Wigner functions |
 
-Generators are single characters. The empty word is the unit.
+Generators are single characters. The empty word is the unit. Coefficients
+may be rational or SymPy expressions; `NCPoly.subs` specializes parameters.
 
 ## Examples
 

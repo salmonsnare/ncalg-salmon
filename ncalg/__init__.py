@@ -72,6 +72,7 @@ from ncalg.poly import (
     scale,
     stirling_second_kind,
     substitute,
+    substitute_coefficients,
     weighted_degree,
     word,
 )
@@ -194,6 +195,7 @@ __all__ = [
     "star_from",
     "stirling_second_kind",
     "substitute",
+    "substitute_coefficients",
     "symplectic_weyl",
     "toeplitz",
     "toeplitz_idempotent",

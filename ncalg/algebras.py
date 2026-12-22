@@ -110,8 +110,10 @@ def symplectic_weyl(letters, omega):
     ----------
     letters : str
         Generators in increasing order, one character each.
-    omega : dict of tuple of str to rational
+    omega : dict of tuple of str to coefficient
         Values of the symplectic form on pairs. Missing pairs are zero.
+        Entries may be rational or symbolic, as for
+        :class:`~ncalg.poly.NCPoly` coefficients.
 
     Returns
     -------

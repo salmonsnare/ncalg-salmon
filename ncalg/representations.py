@@ -12,7 +12,7 @@ from fractions import Fraction
 import numpy as np
 import sympy as sp
 
-from ncalg.poly import NCPoly
+from ncalg.poly import NCPoly, _as_coeff, _is_zero
 
 
 def act_differential(poly, expr, variable, multiply="x", differentiate="d"):
@@ -53,6 +53,8 @@ def act_differential(poly, expr, variable, multiply="x", differentiate="d"):
                 raise ValueError(f"letter {ch!r} is not {multiply!r} or {differentiate!r}")
         if isinstance(coeff, Fraction):
             coeff = sp.Rational(coeff.numerator, coeff.denominator)
+        elif not isinstance(coeff, sp.Basic):
+            coeff = sp.sympify(coeff)
         total += coeff * image
     return sp.expand(total)
 
@@ -146,7 +148,7 @@ def apply_shift(poly, state, forward):
     for text, coeff in terms.items():
         for n, value in apply_shift_word(text, state, forward).items():
             acc[n] = acc.get(n, 0) + coeff * value
-    return {n: value for n, value in acc.items() if value}
+    return {n: value for n, value in acc.items() if not _is_zero(_as_coeff(value))}
 
 
 def shift_corner(text, size=5, forward="y"):
@@ -238,15 +240,16 @@ def laurent_symbol(poly, positive="x", negative="y"):
 
     Returns
     -------
-    dict of int to rational
-        Nonzero Fourier coefficients.
+    dict of int to coefficient
+        Nonzero Fourier coefficients. Rational values stay rational;
+        symbolic coefficients are allowed.
     """
     terms = poly.terms if isinstance(poly, NCPoly) else poly
     acc = {}
     for text, coeff in terms.items():
         exponent = text.count(positive) - text.count(negative)
         acc[exponent] = acc.get(exponent, 0) + coeff
-    return {k: v for k, v in acc.items() if v}
+    return {k: v for k, v in acc.items() if not _is_zero(_as_coeff(v))}
 
 
 def so3_generators():
