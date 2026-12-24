@@ -743,3 +743,450 @@ def half_inverse_operator(psi, variable):
     sympy.Expr
     """
     return sp.cancel((psi - psi.subs(variable, 0)) / variable)
+
+
+def _symbol_coords(left, right, deformation):
+    uu = u if left is None else left
+    vv = v if right is None else right
+    hh = hbar if deformation is None else deformation
+    return uu, vv, hh
+
+
+def normal_symbol(poly, x="x", d="d", left=u, right=v, deformation=None) -> sp.Expr:
+    """Normal symbol of a Weyl polynomial.
+
+    The identification is ``u = x`` and ``v = I * deformation * d``. Then
+    ``[u, v] = -I * deformation`` matches the Moyal convention, while
+    ``[d, x] = 1`` in the Weyl algebra. A normal monomial ``x^i d^j`` is sent
+    to ``u^i (v / (I * deformation))^j``. The polynomial should already be in
+    normal order.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Weyl polynomial, preferably reduced.
+    x, d : str, optional
+        Generator letters.
+    left, right : sympy symbol, optional
+        Symbol coordinates. Default :data:`u` and :data:`v`.
+    deformation : sympy expression, optional
+        ``hbar``. Default :data:`hbar`. Use ``1`` for rational coefficients.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    from ncalg.poly import NCPoly, _to_sympy
+
+    uu, vv, hh = _symbol_coords(left, right, deformation)
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    acc = 0
+    for text, coeff in terms.items():
+        if any(ch not in (x, d) for ch in text):
+            raise ValueError(f"normal_symbol expects letters {x!r} and {d!r}")
+        i = text.count(x)
+        j = text.count(d)
+        if text != x * i + d * j:
+            raise ValueError("normal_symbol expects a normal word x^i d^j")
+        acc += _to_sympy(coeff) * uu**i * (vv / (sp.I * hh)) ** j
+    return sp.expand(acc)
+
+
+def from_normal_symbol(expr, x="x", d="d", left=u, right=v, deformation=None):
+    """Recover a normal-ordered Weyl polynomial from a normal symbol.
+
+    Inverse of :func:`normal_symbol` on polynomials.
+
+    Parameters
+    ----------
+    expr : sympy expression
+        Polynomial in the symbol coordinates.
+    x, d : str, optional
+        Generator letters.
+    left, right : sympy symbol, optional
+        Symbol coordinates.
+    deformation : sympy expression, optional
+        ``hbar``. Default :data:`hbar`.
+
+    Returns
+    -------
+    NCPoly
+    """
+    from ncalg.poly import NCPoly, word
+
+    uu, vv, hh = _symbol_coords(left, right, deformation)
+    expanded = sp.expand(expr)
+    if expanded == 0:
+        return NCPoly()
+    poly = sp.Poly(expanded, uu, vv)
+    out = NCPoly()
+    for (i, j), coeff in poly.terms():
+        out = out + word(x * i + d * j, coeff * (sp.I * hh) ** j)
+    return out
+
+
+def weyl_symbol(poly, x="x", d="d", left=u, right=v, deformation=None, max_order=8) -> sp.Expr:
+    """Weyl symbol of a Weyl polynomial.
+
+    The normal symbol is converted with :func:`order_change` and coefficient
+    ``-I * deformation / 2``. The same identification ``v = I * deformation * d``
+    is used as in :func:`normal_symbol`.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Weyl polynomial.
+    x, d : str, optional
+        Generator letters.
+    left, right : sympy symbol, optional
+        Symbol coordinates.
+    deformation : sympy expression, optional
+        ``hbar``.
+    max_order : int, optional
+        Order-change truncation.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    _uu, _vv, hh = _symbol_coords(left, right, deformation)
+    symbol = normal_symbol(poly, x, d, left, right, hh)
+    return order_change(symbol, -sp.I * hh / 2, max_order, left, right)
+
+
+def antinormal_symbol(poly, x="x", d="d", left=u, right=v, deformation=None, max_order=8) -> sp.Expr:
+    """Anti-normal symbol of a Weyl polynomial.
+
+    Obtained from the normal symbol by :func:`order_change` with coefficient
+    ``-I * deformation``.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Weyl polynomial.
+    x, d : str, optional
+        Generator letters.
+    left, right : sympy symbol, optional
+        Symbol coordinates.
+    deformation : sympy expression, optional
+        ``hbar``.
+    max_order : int, optional
+        Order-change truncation.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    _uu, _vv, hh = _symbol_coords(left, right, deformation)
+    symbol = normal_symbol(poly, x, d, left, right, hh)
+    return order_change(symbol, -sp.I * hh, max_order, left, right)
+
+
+def from_weyl_symbol(expr, x="x", d="d", left=u, right=v, deformation=None, max_order=8):
+    """Recover a Weyl polynomial from a Weyl symbol.
+
+    Parameters
+    ----------
+    expr : sympy expression
+        Weyl symbol.
+    x, d : str, optional
+        Generator letters.
+    left, right : sympy symbol, optional
+        Symbol coordinates.
+    deformation : sympy expression, optional
+        ``hbar``.
+    max_order : int, optional
+        Order-change truncation.
+
+    Returns
+    -------
+    NCPoly
+    """
+    _uu, _vv, hh = _symbol_coords(left, right, deformation)
+    normal = order_change(expr, sp.I * hh / 2, max_order, left, right)
+    return from_normal_symbol(normal, x, d, left, right, hh)
+
+
+ORDERINGS = ("normal", "antinormal", "weyl", "born-jordan")
+
+
+def _ordering_to_weyl_coeff(source, hh):
+    if source == "weyl":
+        return 0
+    if source == "normal":
+        return -sp.I * hh / 2
+    if source == "antinormal":
+        return sp.I * hh / 2
+    if source == "born-jordan":
+        return 0
+    raise ValueError(f"unknown ordering {source!r}")
+
+
+def ordering_kernel(source, target, tau) -> sp.Expr:
+    """Interpolation multiplier relating two orderings.
+
+    ``tau = 0`` is normal ordering, ``tau = 1`` is anti-normal ordering, and
+    ``tau = 1/2`` is Weyl ordering. Born-Jordan ordering averages ``tau``
+    from 0 to 1, which produces the factor ``sinc``.
+
+    Parameters
+    ----------
+    source, target : str
+        Ordering names.
+    tau : sympy expression
+        Interpolation parameter.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    if source not in ORDERINGS or target not in ORDERINGS:
+        raise ValueError("ordering must be one of " + ", ".join(ORDERINGS))
+    if target == "born-jordan" or source == "born-jordan":
+        return sp.sinc(tau - sp.Rational(1, 2))
+    return sp.exp(sp.I * (tau - sp.Rational(1, 2)))
+
+
+def _weyl_to_born_jordan(expr, hh, max_order, left, right):
+    """Convert a Weyl symbol to a Born-Jordan symbol by the sinc multiplier.
+
+    On a monomial the Weyl-to-Born-Jordan factor is the average of
+    ``exp(I * hbar * (tau - 1/2) * d_u d_v)`` and equals a combination of
+    derivatives. For total degree at most 2 the factor is 1.
+    """
+    uu = u if left is None else left
+    vv = v if right is None else right
+    poly = sp.Poly(sp.expand(expr), uu, vv)
+    acc = 0
+    for (i, j), coeff in poly.terms():
+        term = coeff * uu**i * vv**j
+        # Average of order_change with coefficient -I*hh*(tau-1/2) over tau in [0,1].
+        converted = 0
+        steps = max(max_order, i, j, 1)
+        # Exact average for polynomials: integrate the finite order-change sum.
+        tau = sp.symbols("tau_bj")
+        averaged = 0
+        for n in range(max_order + 1):
+            averaged += (
+                sp.integrate((-sp.I * hh * (tau - sp.Rational(1, 2))) ** n, (tau, 0, 1))
+                / sp.factorial(n)
+                * sp.diff(term, uu, n, vv, n)
+            )
+        acc += averaged
+        del steps
+    return sp.expand(acc)
+
+
+def _born_jordan_to_weyl(expr, hh, max_order, left, right):
+    """Invert the Born-Jordan sinc conversion on polynomials."""
+    uu = u if left is None else left
+    vv = v if right is None else right
+    # Apply the inverse operator degree by degree using the truncated series of 1/sinc.
+    current = sp.expand(expr)
+    # Solve BJ(weyl) = expr by applying the inverse differential operator.
+    # For polynomials, iterate: start from the BJ symbol and correct by the
+    # difference between identity and the BJ map.
+    weyl = current
+    for _ in range(max_order + 1):
+        image = _weyl_to_born_jordan(weyl, hh, max_order, left, right)
+        weyl = sp.expand(weyl + current - image)
+    return weyl
+
+
+def change_ordering(
+    expr,
+    source,
+    target,
+    deformation=None,
+    left=None,
+    right=None,
+    max_order=8,
+) -> sp.Expr:
+    """Convert a symbol from one ordering to another.
+
+    Conversions pass through the Weyl symbol. Normal to Weyl uses
+    :func:`order_change` with ``-I * hbar / 2``. Born-Jordan conversion uses
+    the averaged interpolation, whose multiplier is a ``sinc`` factor. On
+    symbols of total degree at most 2, Born-Jordan and Weyl symbols agree.
+    The Moyal convention is ``[u, v] = -I * hbar``.
+
+    Parameters
+    ----------
+    expr : sympy expression
+        Symbol in the source ordering.
+    source, target : str
+        One of :data:`ORDERINGS`.
+    deformation : sympy expression, optional
+        ``hbar``.
+    left, right : sympy symbol, optional
+        Coordinates.
+    max_order : int, optional
+        Truncation of the differential operators.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    if source not in ORDERINGS or target not in ORDERINGS:
+        raise ValueError("ordering must be one of " + ", ".join(ORDERINGS))
+    hh = hbar if deformation is None else deformation
+    if source == target:
+        return sp.expand(expr)
+    weyl = sp.expand(expr)
+    if source == "born-jordan":
+        weyl = _born_jordan_to_weyl(expr, hh, max_order, left, right)
+    elif source != "weyl":
+        weyl = order_change(expr, _ordering_to_weyl_coeff(source, hh), max_order, left, right)
+    if target == "weyl":
+        return sp.expand(weyl)
+    if target == "born-jordan":
+        return _weyl_to_born_jordan(weyl, hh, max_order, left, right)
+    inverse = -_ordering_to_weyl_coeff(target, hh)
+    return order_change(weyl, inverse, max_order, left, right)
+
+
+def born_jordan_product(f, g, deformation=None, max_order=8, left=None, right=None) -> sp.Expr:
+    """Product of two symbols written in Born-Jordan ordering.
+
+    Both symbols are converted to Weyl ordering, multiplied with the Moyal
+    product, and converted back to Born-Jordan ordering.
+
+    Parameters
+    ----------
+    f, g : sympy expression
+        Born-Jordan symbols.
+    deformation : sympy expression, optional
+        ``hbar``.
+    max_order : int, optional
+        Truncation.
+    left, right : sympy symbol, optional
+        Coordinates.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    hh = hbar if deformation is None else deformation
+    left_w = change_ordering(f, "born-jordan", "weyl", hh, left, right, max_order)
+    right_w = change_ordering(g, "born-jordan", "weyl", hh, left, right, max_order)
+    product = moyal(left_w, right_w, hh, max_order, left, right)
+    return change_ordering(product, "weyl", "born-jordan", hh, left, right, max_order)
+
+
+def star_power(f, n, product=moyal, max_order=8, deformation=None) -> sp.Expr:
+    """Star power ``f^{*n}``.
+
+    Parameters
+    ----------
+    f : sympy expression
+        Symbol.
+    n : int
+        Nonnegative exponent.
+    product : callable, optional
+        Star product. Default :func:`moyal`.
+    max_order : int, optional
+        Bidifferential truncation passed to ``product`` when accepted.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    if n < 0:
+        raise ValueError("star_power expects a nonnegative exponent")
+    if n == 0:
+        return sp.Integer(1)
+    out = sp.expand(f)
+    for _ in range(n - 1):
+        try:
+            out = product(f, out, deformation=deformation, max_order=max_order)
+        except TypeError:
+            out = product(f, out)
+    return sp.expand(out)
+
+
+def star_exponential(
+    f, order, product=moyal, parameter=None, max_order=8, deformation=None
+) -> sp.Expr:
+    """Truncated star exponential ``sum parameter^n f^{*n} / n!``.
+
+    The sum is truncated by the number of star factors ``order`` and by the
+    bidifferential order ``max_order``.
+
+    Parameters
+    ----------
+    f : sympy expression
+        Symbol.
+    order : int
+        Highest star power kept.
+    product : callable, optional
+        One of :func:`moyal`, :func:`normal_product`, :func:`antinormal_product`.
+    parameter : sympy expression, optional
+        Multiplier of ``f``. Default 1.
+    max_order : int, optional
+        Bidifferential truncation.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    scale = 1 if parameter is None else parameter
+    total = sp.Integer(1)
+    for n in range(1, order + 1):
+        total += (
+            scale**n * star_power(f, n, product, max_order, deformation) / sp.factorial(n)
+        )
+    return sp.expand(total)
+
+
+def quadratic_star_exponential(matrix, coordinates=(u, v), deformation=None) -> sp.Expr:
+    """Closed Moyal star exponential of a quadratic form, when it exists.
+
+    For the oscillator matrix ``diag(1, 1)`` and parameter absorbed into the
+    matrix, the closed form is checked against :func:`star_exponential`.
+    A singular or divergent case raises ``ValueError``.
+
+    The formula used for ``H = (u^2 + v^2) / 2`` and star exponential
+    ``Exp_*(-t H)`` is
+    ``sech(t * hbar / 2) * exp( -(u^2 + v^2) / hbar * tanh(t * hbar / 2) )``
+    when the deformation is ``hbar`` and the Moyal bracket is
+    ``[u, v] = -I * hbar``. The caller passes the quadratic coefficients in
+    ``matrix`` and the time parameter as ``matrix`` scale through the
+    oscillator case; a general 2 by 2 matrix is reduced to that normal form
+    when it is a positive multiple of the identity.
+
+    Parameters
+    ----------
+    matrix : sequence of sequence
+        Quadratic form matrix. The oscillator is ``[[1, 0], [0, 1]]``.
+    coordinates : tuple of sympy symbol, optional
+        Phase-space coordinates.
+    deformation : sympy expression, optional
+        ``hbar``.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    hh = hbar if deformation is None else deformation
+    uu, vv = coordinates
+    mat = sp.Matrix(matrix)
+    if mat.shape != (2, 2):
+        raise ValueError("quadratic_star_exponential expects a 2 by 2 matrix")
+    if mat[0, 1] != 0 or mat[1, 0] != 0 or mat[0, 0] != mat[1, 1]:
+        raise ValueError(
+            "closed star exponential is implemented for isotropic quadratic forms; "
+            "the given matrix is not a multiple of the identity"
+        )
+    scale = sp.simplify(mat[0, 0])
+    if scale == 0:
+        return sp.Integer(1)
+    # Interpret the form as scale * (u^2 + v^2) / 2 only when scale is the
+    # oscillator coefficient. For matrix = t * I, use H = (u^2+v^2)/2 and
+    # parameter -t via the hyperbolic formula with t = scale.
+    t = scale
+    arg = sp.simplify(t * hh / 2)
+    if arg.has(sp.zoo, sp.nan) or sp.cosh(arg) == 0:
+        raise ValueError("quadratic star exponential diverges at this parameter")
+    return sp.simplify(
+        sp.exp(-(uu**2 + vv**2) / hh * sp.tanh(arg)) / sp.cosh(arg)
+    )

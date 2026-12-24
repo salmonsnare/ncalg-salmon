@@ -28,6 +28,7 @@ Run them from the repository root after `pip install -e .`.
 | `examples/wigner_symbols.py` | Closed forms of the first two oscillator Wigner functions |
 | `examples/q_algebras.py` | Quantum plane, q-Weyl algebra, and `U_q(sl_2)` |
 | `examples/ore_extensions.py` | Weyl algebra as an Ore extension, and an iterated `A_2` |
+| `examples/weyl_ideals.py` | Left and right ideals in the first Weyl algebra |
 
 Each example prints pass or fail for the identities in that topic, together
 with normal forms or numeric values when a single boolean is not enough.

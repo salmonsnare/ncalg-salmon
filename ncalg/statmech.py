@@ -770,3 +770,140 @@ def moyal_constant_term(f, g, deformation, left, right, max_order):
             term = alpha ** (n - k) * beta**k * sp.binomial(n, k) / sp.factorial(n) * fd * gd
             acc += sp.simplify(term.subs({left: 0, right: 0}))
     return sp.expand(acc)
+
+
+def _phase_alpha(q, p, deformation):
+    return (q + sp.I * p) / sp.sqrt(2 * deformation)
+
+
+def husimi_q(psi, alpha, deformation) -> sp.Expr:
+    """Husimi function ``Q(alpha) = |<alpha|psi>|^2 / pi``.
+
+    The convention is ``alpha = (q + I p) / sqrt(2 * deformation)``. For a
+    wavefunction, the overlap is computed from the coherent-state kernel.
+
+    Parameters
+    ----------
+    psi : sympy expression
+        Wavefunction of the position variable ``q``, or a callable.
+    alpha : sympy expression
+        Coherent-state label.
+    deformation : sympy expression
+        ``hbar``.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    wave = sp.sympify(psi)
+    position = next(iter(wave.free_symbols), sp.symbols("q", real=True))
+    dummy = sp.symbols("q_husimi", real=True)
+    wave = wave.subs(position, dummy)
+    # Coherent state with alpha = (q0 + I p0) / sqrt(2 hbar), mass and
+    # frequency equal to 1. The label alpha is independent of the
+    # integration variable.
+    displacement = sp.sqrt(2 * deformation) * sp.re(alpha)
+    momentum = sp.sqrt(2 * deformation) * sp.im(alpha)
+    coherent = (
+        (1 / (sp.pi * deformation)) ** sp.Rational(1, 4)
+        * sp.exp(-((dummy - displacement) ** 2) / (2 * deformation))
+        * sp.exp(sp.I * momentum * dummy / deformation)
+    )
+    overlap = sp.integrate(
+        sp.conjugate(coherent) * wave, (dummy, -sp.oo, sp.oo)
+    )
+    return sp.simplify(overlap * sp.conjugate(overlap) / sp.pi)
+
+
+def wigner_to_husimi(w, q, p, deformation) -> sp.Expr:
+    """Smooth a Wigner function to a Husimi function.
+
+    The smoothing is a Gaussian convolution with variance ``deformation / 2``
+    in each of ``q`` and ``p``. The result is the Husimi density with respect
+    to ``dq dp``. With ``alpha = (q + I p) / sqrt(2 * deformation)``, this
+    density equals ``Q(alpha) / (2 * deformation)``.
+
+    Parameters
+    ----------
+    w : sympy expression
+        Wigner function of ``q`` and ``p``.
+    q, p : sympy symbol
+        Phase-space coordinates.
+    deformation : sympy expression
+        ``hbar``.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    qs, ps = sp.symbols("qs ps", real=True)
+    variance = deformation / 2
+    kernel = sp.exp(-((q - qs) ** 2 + (p - ps) ** 2) / (2 * variance)) / (2 * sp.pi * variance)
+    smoothed = sp.integrate(
+        sp.integrate(w.subs({q: qs, p: ps}) * kernel, (qs, -sp.oo, sp.oo)),
+        (ps, -sp.oo, sp.oo),
+    )
+    return sp.simplify(smoothed)
+
+
+def husimi_from_density(rho, dimension, alpha) -> sp.Expr:
+    """Husimi function of a truncated number-basis density matrix.
+
+    ``Q(alpha) = <alpha| rho |alpha> / pi``, with the coherent state expanded
+    in the number basis and truncated at ``dimension``.
+
+    Parameters
+    ----------
+    rho : matrix
+        Density matrix.
+    dimension : int
+        Truncation.
+    alpha : sympy expression
+        Coherent-state label.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    coeffs = [
+        sp.exp(-sp.Abs(alpha) ** 2 / 2) * alpha**n / sp.sqrt(sp.factorial(n))
+        for n in range(dimension)
+    ]
+    total = 0
+    matrix = sp.Matrix(rho)
+    for i in range(dimension):
+        for j in range(dimension):
+            total += sp.conjugate(coeffs[i]) * matrix[i, j] * coeffs[j]
+    return sp.simplify(total / sp.pi)
+
+
+def p_function_gaussian(mean, covariance, deformation) -> sp.Expr:
+    """Glauber–Sudarshan P function of a Gaussian state, when it is a function.
+
+    The Wigner covariance is reduced by ``deformation / 2`` in each quadrature.
+    If the resulting covariance is not positive definite, the P function is
+    not an ordinary function and ``ValueError`` is raised.
+
+    Parameters
+    ----------
+    mean : sequence
+        Mean ``(q, p)``.
+    covariance : sequence of sequence
+        Wigner covariance matrix.
+    deformation : sympy expression
+        ``hbar``.
+
+    Returns
+    -------
+    sympy.Expr
+        P as a function of symbols ``q`` and ``p``.
+    """
+    q, p = sp.symbols("q p", real=True)
+    cov = sp.Matrix(covariance)
+    reduced = cov - sp.eye(2) * deformation / 2
+    if reduced.det() <= 0 or reduced[0, 0] <= 0:
+        raise ValueError("P function is not an ordinary function for this covariance")
+    delta = sp.Matrix([q - mean[0], p - mean[1]])
+    quadratic = (delta.T * reduced.inv() * delta)[0]
+    norm = 2 * sp.pi * sp.sqrt(reduced.det())
+    return sp.simplify(sp.exp(-quadratic / 2) / norm)
