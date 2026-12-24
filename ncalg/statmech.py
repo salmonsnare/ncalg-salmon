@@ -796,7 +796,22 @@ def husimi_q(psi, alpha, deformation) -> sp.Expr:
     sympy.Expr
     """
     wave = sp.sympify(psi)
-    position = next(iter(wave.free_symbols), sp.symbols("q", real=True))
+    deformation = sp.sympify(deformation)
+    # free_symbols is unordered, so the position cannot be "the first symbol".
+    # The deformation parameter stays fixed; the remaining symbol is the
+    # integration variable, preferring one named q.
+    candidates = [
+        symbol
+        for symbol in wave.free_symbols
+        if symbol != deformation and symbol not in deformation.free_symbols
+    ]
+    named = [symbol for symbol in candidates if symbol.name == "q"]
+    if named:
+        position = named[0]
+    elif candidates:
+        position = sorted(candidates, key=lambda symbol: symbol.name)[0]
+    else:
+        position = sp.symbols("q", real=True)
     dummy = sp.symbols("q_husimi", real=True)
     wave = wave.subs(position, dummy)
     # Coherent state with alpha = (q0 + I p0) / sqrt(2 hbar), mass and

@@ -21,12 +21,11 @@ extensions = [
     "sphinx.ext.intersphinx",
 ]
 
-templates_path = ["_templates"]
 exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "examples"]
 language = "en"
 
 html_theme = "furo"
-html_static_path = ["_static"]
+html_static_path = []
 html_title = "ncalg-salmon"
 
 autodoc_member_order = "bysource"
