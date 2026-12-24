@@ -1,3 +1,0 @@
-# Morphisms
-
-::: ncalg.morphisms

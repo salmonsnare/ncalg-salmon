@@ -1,3 +1,0 @@
-# Differential forms
-
-::: ncalg.forms

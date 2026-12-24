@@ -1,3 +1,0 @@
-# Hopf algebras
-
-::: ncalg.hopf

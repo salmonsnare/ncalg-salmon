@@ -1,3 +1,0 @@
-# Ideals
-
-::: ncalg.ideals
