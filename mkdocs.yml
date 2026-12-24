@@ -26,6 +26,11 @@ nav:
       - Rewriting: api/rewrite.md
       - Algebras: api/algebras.md
       - Morphisms: api/morphisms.md
+      - Growth: api/growth.md
+      - Hopf algebras: api/hopf.md
+      - Hochschild cohomology: api/hochschild.md
+      - Series: api/series.md
+      - Differential forms: api/forms.md
       - Brackets: api/brackets.md
       - Representations: api/representations.md
       - Star products: api/moyal.md

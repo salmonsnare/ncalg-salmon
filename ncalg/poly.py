@@ -224,12 +224,18 @@ class NCPoly:
     def __mul__(self, other):
         if isinstance(other, (NCPoly, dict)):
             return mul(self, other)
-        return scale(self, other)
+        try:
+            return scale(self, other)
+        except TypeError:
+            return NotImplemented
 
     def __rmul__(self, other):
         if isinstance(other, (NCPoly, dict)):
             return mul(other, self)
-        return scale(self, other)
+        try:
+            return scale(self, other)
+        except TypeError:
+            return NotImplemented
 
     def __repr__(self):
         return format_poly(self)

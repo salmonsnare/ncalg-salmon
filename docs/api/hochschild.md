@@ -1,0 +1,3 @@
+# Hochschild cohomology
+
+::: ncalg.hochschild

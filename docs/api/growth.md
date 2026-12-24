@@ -1,0 +1,3 @@
+# Growth
+
+::: ncalg.growth
