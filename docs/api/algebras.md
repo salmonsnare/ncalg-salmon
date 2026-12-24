@@ -1,3 +1,0 @@
-# Algebras
-
-::: ncalg.algebras

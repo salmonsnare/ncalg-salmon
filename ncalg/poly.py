@@ -4,10 +4,10 @@ Words are Python strings. Each generator is one character. The empty word is
 the unit. Coefficients may be rational numbers or SymPy expressions.
 
 Exact rational coefficients are stored as :class:`fractions.Fraction`.
-Symbolic coefficients are stored as expanded SymPy expressions. A coefficient
+Symbolic coefficients are stored as cancelled SymPy expressions. A coefficient
 is treated as zero, and the corresponding term is omitted, when
-``sympy.expand(c) == 0``. Identities that ``expand`` does not detect, such as
-``sin(x)**2 + cos(x)**2 - 1``, are kept.
+``sympy.cancel(sympy.expand(c)) == 0``. Identities that this does not detect,
+such as ``sin(x)**2 + cos(x)**2 - 1``, are kept.
 """
 
 from __future__ import annotations
@@ -38,9 +38,12 @@ def _as_coeff(c):
         expanded = sp.expand(c)
         if expanded == 0:
             return Fraction(0)
-        if expanded.is_Rational:
-            return _from_rational_sympy(expanded)
-        return expanded
+        cancelled = sp.cancel(expanded)
+        if cancelled == 0:
+            return Fraction(0)
+        if cancelled.is_Rational:
+            return _from_rational_sympy(cancelled)
+        return cancelled
     try:
         return Fraction(c)
     except (TypeError, ValueError):
@@ -62,7 +65,7 @@ def _is_zero(c):
     """
     if isinstance(c, Fraction) or isinstance(c, int):
         return c == 0
-    return sp.expand(c) == 0
+    return sp.cancel(sp.expand(c)) == 0
 
 
 def _to_sympy(c):
@@ -221,12 +224,18 @@ class NCPoly:
     def __mul__(self, other):
         if isinstance(other, (NCPoly, dict)):
             return mul(self, other)
-        return scale(self, other)
+        try:
+            return scale(self, other)
+        except TypeError:
+            return NotImplemented
 
     def __rmul__(self, other):
         if isinstance(other, (NCPoly, dict)):
             return mul(other, self)
-        return scale(self, other)
+        try:
+            return scale(self, other)
+        except TypeError:
+            return NotImplemented
 
     def __repr__(self):
         return format_poly(self)
@@ -412,28 +421,107 @@ def substitute_coefficients(poly, mapping):
     return out
 
 
-def substitute(poly, images):
-    """Apply a monoid homomorphism on letters.
+def _letter_image(letter, images):
+    """Return the image of ``letter`` as an :class:`NCPoly`.
 
-    Each generator is replaced by a word. One use is the map from the
+    Missing letters are left unchanged. String images are words, including
+    the empty word for the unit.
+    """
+    if letter not in images:
+        return word(letter)
+    image = images[letter]
+    if isinstance(image, str):
+        return word(image)
+    return NCPoly(image)
+
+
+def substitute(poly, images):
+    """Apply an algebra homomorphism on generators.
+
+    Each generator is replaced by a word or by a polynomial. Letters missing
+    from ``images`` are left unchanged. One use is the map from the
     Heisenberg enveloping algebra to the Weyl algebra given by ``X -> d``,
-    ``Y -> x``, and ``Z -> 1``.
+    ``Y -> x``, and ``Z -> 1``. Images that are sums, such as ``x -> x + d``,
+    are multiplied letter by letter in word order. The result is not reduced;
+    callers reduce in the target quotient.
 
     Parameters
     ----------
     poly : NCPoly or dict
         Polynomial.
-    images : dict of str to str
+    images : dict of str to str or NCPoly
+        Image of each letter. A string is a word; the empty string is the
+        unit. An :class:`NCPoly` image may be a sum or a scalar multiple.
+
+    Returns
+    -------
+    NCPoly
+        Substituted polynomial in the free algebra.
+
+    Examples
+    --------
+    >>> from ncalg import substitute, word
+    >>> substitute(word("xx"), {"x": word("x") + word("d")})
+    1*xx + 1*xd + 1*dx + 1*dd
+    """
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    if images and all(isinstance(image, str) for image in images.values()):
+        out = NCPoly()
+        for text, coeff in terms.items():
+            out._add_term("".join(images.get(ch, ch) for ch in text), coeff)
+        return out
+    out = NCPoly()
+    for text, coeff in terms.items():
+        image = word("")
+        for ch in text:
+            image = mul(image, _letter_image(ch, images))
+        out = add(out, image, coeff)
+    return out
+
+
+def substitute_letters(poly, images):
+    """Alias of :func:`substitute` with the general polynomial images.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    images : dict of str to str or NCPoly
         Image of each letter.
 
     Returns
     -------
     NCPoly
     """
+    return substitute(poly, images)
+
+
+def reverse(poly):
+    """Reverse every word. Anti-automorphism of the free algebra.
+
+    Coefficients are unchanged, including symbolic coefficients. The empty
+    word is fixed. The identities ``reverse(reverse(p)) == p`` and
+    ``reverse(p * q) == reverse(q) * reverse(p)`` hold.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+
+    Returns
+    -------
+    NCPoly
+
+    Examples
+    --------
+    >>> from ncalg import reverse, word
+    >>> reverse(word("dx") + word(""))
+    1*1 + 1*xd
+    """
     terms = poly.terms if isinstance(poly, NCPoly) else poly
     out = NCPoly()
-    for w, c in terms.items():
-        out._add_term("".join(images[ch] for ch in w), c)
+    for text, coeff in terms.items():
+        out._add_term(text[::-1], coeff)
     return out
 
 
@@ -585,6 +673,55 @@ def weighted_degree(text, weights):
     int
     """
     return sum(weights.get(ch, 0) for ch in text)
+
+
+def parity(text, odd_letters):
+    """Number of odd letters in a word, modulo 2.
+
+    Parameters
+    ----------
+    text : str
+        Word.
+    odd_letters : str or collection of str
+        Generators of odd parity. Letters not listed are even.
+
+    Returns
+    -------
+    int
+        ``0`` if the word is even, ``1`` if it is odd.
+    """
+    odd = set(odd_letters)
+    return sum(1 for ch in text if ch in odd) % 2
+
+
+def supercommutator(left, right, odd_letters):
+    """Graded commutator ``a b - (-1)^{|a||b|} b a``.
+
+    The bracket is computed on words and extended bilinearly. When both
+    arguments are even it agrees with :func:`comm`. Two odd elements give
+    the anticommutator. The result is not reduced.
+
+    Parameters
+    ----------
+    left, right : NCPoly or dict
+        Polynomials.
+    odd_letters : str or collection of str
+        Generators of odd parity.
+
+    Returns
+    -------
+    NCPoly
+    """
+    lt = left.terms if isinstance(left, NCPoly) else left
+    rt = right.terms if isinstance(right, NCPoly) else right
+    out = NCPoly()
+    for w1, a in lt.items():
+        for w2, b in rt.items():
+            sign = -1 if parity(w1, odd_letters) and parity(w2, odd_letters) else 1
+            coeff = _mul_coeff(_as_coeff(a), _as_coeff(b))
+            out._add_term(w1 + w2, coeff)
+            out._add_term(w2 + w1, _mul_coeff(coeff, -sign))
+    return out
 
 
 def stirling_second_kind(n, k):

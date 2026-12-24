@@ -1,3 +1,0 @@
-# Rewriting
-
-::: ncalg.rewrite

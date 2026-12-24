@@ -12,7 +12,7 @@ from fractions import Fraction
 import numpy as np
 import sympy as sp
 
-from ncalg.poly import NCPoly, _as_coeff, _is_zero
+from ncalg.poly import NCPoly, _as_coeff, _is_zero, reverse, scale, word
 
 
 def act_differential(poly, expr, variable, multiply="x", differentiate="d"):
@@ -57,6 +57,58 @@ def act_differential(poly, expr, variable, multiply="x", differentiate="d"):
             coeff = sp.sympify(coeff)
         total += coeff * image
     return sp.expand(total)
+
+
+def formal_adjoint(poly, multiply="x", differentiate="d", graded=False) -> NCPoly:
+    """Formal adjoint of a differential operator.
+
+    The default convention is the adjoint for the ``L^2(R)`` pairing
+    ``∫ (P f) g = ∫ f (P* g)``: multiplication by the coordinate is
+    self-adjoint, and differentiation is skew-adjoint. Each word is
+    reversed, and the coefficient is multiplied by ``(-1)`` for every
+    occurrence of ``differentiate``. Other letters are treated as
+    self-adjoint. The result is not reduced.
+
+    When ``graded=True``, the same anti-automorphism is applied on each
+    word. On the free algebra this agrees with the ungraded adjoint; the
+    flag records that the operator is read through the filtration by
+    order, whose leading term is the graded adjoint.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial in the letters ``multiply`` and ``differentiate``.
+    multiply : str, optional
+        Letter that multiplies by the coordinate. Default ``"x"``.
+    differentiate : str, optional
+        Letter that differentiates. Default ``"d"``.
+    graded : bool, optional
+        When False (default), the ``L^2(R)`` adjoint. When True, the same
+        reversal and signs, applied as the graded adjoint of each word.
+
+    Returns
+    -------
+    NCPoly
+        Formal adjoint. ``formal_adjoint`` is an involution, reverses
+        products, and sends ``d`` to ``-d``.
+
+    Examples
+    --------
+    >>> from ncalg import formal_adjoint, word
+    >>> formal_adjoint(word("d"))
+    -1*d
+    >>> formal_adjoint(word("dx"))
+    -1*xd
+    """
+    if graded not in (True, False):
+        raise TypeError("graded must be a bool")
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    reversed_poly = reverse(terms)
+    out = NCPoly()
+    for text, coeff in reversed_poly.terms.items():
+        sign = -1 if text.count(differentiate) % 2 else 1
+        out._add_term(text, scale(word("", coeff), sign).terms[""])
+    return out
 
 
 def differential_monomial_rank(max_index=5, max_power=12, coeff_degree=19):
@@ -328,3 +380,349 @@ def expm(matrix):
     if not np.iscomplexobj(np.asarray(matrix)) and np.allclose(out.imag, 0, atol=1e-10):
         return out.real
     return out
+
+
+def act_differential_nd(poly, expr, variables, multiply, differentiate) -> sp.Expr:
+    """Apply a multi-variable differential operator. The rightmost letter acts first.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    expr : sympy expression
+        Function.
+    variables : sequence of sympy symbol
+        Independent variables.
+    multiply : dict of str to int
+        Letter to variable index for multiplication.
+    differentiate : dict of str to int
+        Letter to variable index for differentiation.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    total = 0
+    for text, coeff in terms.items():
+        image = expr
+        for ch in reversed(text):
+            if ch in multiply:
+                image = variables[multiply[ch]] * image
+            elif ch in differentiate:
+                image = sp.diff(image, variables[differentiate[ch]])
+            else:
+                raise ValueError(f"letter {ch!r} has no differential action")
+        value = coeff
+        if isinstance(value, Fraction):
+            value = sp.Rational(value.numerator, value.denominator)
+        elif not isinstance(value, sp.Basic):
+            value = sp.sympify(value)
+        total += value * image
+    return sp.expand(total)
+
+
+def _fock_letter_matrix(letter, dimension, annihilator, creator, weighted, exact):
+    if exact:
+        matrix = sp.zeros(dimension)
+    else:
+        matrix = np.zeros((dimension, dimension), dtype=object if exact else float)
+    for n in range(dimension):
+        if letter == creator and n + 1 < dimension:
+            value = sp.sqrt(n + 1) if weighted else 1
+            if exact:
+                matrix[n + 1, n] = value
+            else:
+                matrix[n + 1, n] = float(value) if weighted else 1.0
+        elif letter == annihilator and n >= 1:
+            value = sp.sqrt(n) if weighted else n
+            if exact:
+                matrix[n - 1, n] = value
+            else:
+                matrix[n - 1, n] = float(sp.sqrt(n)) if weighted else float(n)
+        elif letter not in (creator, annihilator):
+            raise ValueError(f"letter {letter!r} is not {creator!r} or {annihilator!r}")
+    return matrix
+
+
+def fock_matrix(
+    poly,
+    dimension,
+    annihilator="d",
+    creator="x",
+    weighted=False,
+    exact=True,
+):
+    """Matrix of a polynomial on the truncated number basis.
+
+    With ``weighted=False``, the creator raises the index by 1 and the
+    annihilator lowers it with factor ``n``. With ``weighted=True``, the
+    factors are square roots, matching :func:`oscillator_ladders`. Identities
+    that involve the top basis vector may fail in the truncation.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    dimension : int
+        Matrix size.
+    annihilator, creator : str, optional
+        Letters. Defaults ``"d"`` and ``"x"``.
+    weighted : bool, optional
+        Square-root factors when true.
+    exact : bool, optional
+        Return a SymPy matrix when true.
+
+    Returns
+    -------
+    sympy.Matrix or numpy.ndarray
+    """
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    if exact:
+        total = sp.zeros(dimension)
+    else:
+        total = np.zeros((dimension, dimension), dtype=complex)
+    cache = {
+        creator: _fock_letter_matrix(creator, dimension, annihilator, creator, weighted, exact),
+        annihilator: _fock_letter_matrix(
+            annihilator, dimension, annihilator, creator, weighted, exact
+        ),
+    }
+    for text, coeff in terms.items():
+        if exact:
+            image = sp.eye(dimension)
+        else:
+            image = np.eye(dimension, dtype=complex)
+        for ch in text:
+            if ch not in cache:
+                raise ValueError(f"letter {ch!r} is not {creator!r} or {annihilator!r}")
+            image = image * cache[ch] if exact else image @ cache[ch]
+        value = coeff
+        if isinstance(value, Fraction):
+            value = sp.Rational(value.numerator, value.denominator) if exact else float(value)
+        total += value * image
+    return total
+
+
+def fock_action(
+    poly,
+    state,
+    annihilator="d",
+    creator="x",
+    weighted=False,
+):
+    """Apply a Fock operator to a finitely supported state.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    state : dict of int to rational
+        Number-basis coefficients.
+    annihilator, creator : str, optional
+        Letters.
+    weighted : bool, optional
+        Square-root factors when true.
+
+    Returns
+    -------
+    dict of int to rational
+    """
+    dimension = max(state, default=-1) + 2
+    matrix = fock_matrix(poly, max(dimension, 1), annihilator, creator, weighted, exact=True)
+    out = {}
+    for index, value in state.items():
+        for row in range(matrix.rows):
+            entry = matrix[row, index] if index < matrix.cols else 0
+            if entry:
+                out[row] = out.get(row, 0) + entry * value
+    return {index: value for index, value in out.items() if value != 0}
+
+
+def _coeff_number(coeff, backend):
+    if isinstance(coeff, Fraction):
+        if backend == "sympy":
+            return sp.Rational(coeff.numerator, coeff.denominator)
+        return float(coeff)
+    if backend == "sympy":
+        return sp.sympify(coeff)
+    return complex(coeff)
+
+
+def evaluate_matrices(poly, images, identity=None, backend="numpy"):
+    """Evaluate a polynomial after substituting matrices for letters.
+
+    The rightmost letter acts first, so the matrix of a word is the product
+    of the letter matrices in word order. The SymPy backend keeps exact
+    entries.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    images : dict of str to matrix
+        Matrix of each letter.
+    identity : matrix, optional
+        Identity matrix. Built from the first image when omitted.
+    backend : str, optional
+        ``"numpy"`` or ``"sympy"``.
+
+    Returns
+    -------
+    matrix
+    """
+    if backend not in {"numpy", "sympy"}:
+        raise ValueError("backend must be 'numpy' or 'sympy'")
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    if identity is None:
+        sample = next(iter(images.values()))
+        size = sample.shape[0]
+        identity = sp.eye(size) if backend == "sympy" else np.eye(size, dtype=complex)
+    total = identity * 0
+    for text, coeff in terms.items():
+        image = identity
+        for ch in text:
+            if ch not in images:
+                raise ValueError(f"letter {ch!r} has no matrix image")
+            image = image * images[ch] if backend == "sympy" else image @ images[ch]
+        total = total + _coeff_number(coeff, backend) * image
+    return total
+
+
+def evaluate_operators(poly, images, argument):
+    """Evaluate a polynomial of operators on an argument.
+
+    Operators are composed right to left, matching :func:`act_differential`.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    images : dict of str to callable
+        Action of each letter.
+    argument :
+        Input of the operators.
+
+    Returns
+    -------
+    value
+        Sum of the evaluated terms.
+    """
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    total = 0
+    for text, coeff in terms.items():
+        image = argument
+        for ch in reversed(text):
+            if ch not in images:
+                raise ValueError(f"letter {ch!r} has no operator image")
+            image = images[ch](image)
+        total = total + coeff * image
+    return total
+
+
+def sl2_irrep(dimension, exact=True):
+    """Irreducible ``sl(2)`` matrices ``(E, F, H)`` of size ``dimension``.
+
+    The basis is ``|j, m>`` with ``dimension = 2j + 1`` and
+    ``m = j, j-1, ..., -j``. The relations are ``[H, E] = 2E``,
+    ``[H, F] = -2F``, and ``[E, F] = H``.
+
+    Parameters
+    ----------
+    dimension : int
+        Representation dimension.
+    exact : bool, optional
+        SymPy matrices when true, otherwise NumPy arrays.
+
+    Returns
+    -------
+    tuple
+        ``(E, F, H)``.
+    """
+    if dimension < 1:
+        raise ValueError("dimension must be positive")
+    j = sp.Rational(dimension - 1, 2)
+    if exact:
+        raising = sp.zeros(dimension)
+        lowering = sp.zeros(dimension)
+        cartan = sp.zeros(dimension)
+    else:
+        raising = np.zeros((dimension, dimension), dtype=float)
+        lowering = np.zeros((dimension, dimension), dtype=float)
+        cartan = np.zeros((dimension, dimension), dtype=float)
+    for index in range(dimension):
+        m = j - index
+        cartan_value = 2 * m
+        if exact:
+            cartan[index, index] = cartan_value
+        else:
+            cartan[index, index] = float(cartan_value)
+        if index > 0:
+            value = sp.sqrt((j - m) * (j + m + 1))
+            # E raises m, which moves to the previous basis index.
+            if exact:
+                raising[index - 1, index] = value
+            else:
+                raising[index - 1, index] = float(value)
+        if index + 1 < dimension:
+            value = sp.sqrt((j + m) * (j - m + 1))
+            if exact:
+                lowering[index + 1, index] = value
+            else:
+                lowering[index + 1, index] = float(value)
+    return raising, lowering, cartan
+
+
+def casimir_matrix(e, f, h):
+    """Casimir matrix ``H^2 + 2 H + 4 F E``.
+
+    On the irreducible representation of dimension ``n`` this equals
+    ``(n^2 - 1) I``.
+
+    Parameters
+    ----------
+    e, f, h : matrix
+        Representation matrices.
+
+    Returns
+    -------
+    matrix
+    """
+    return h * h + 2 * h + 4 * f * e
+
+
+def tensor_product_matrices(a, b):
+    """Kronecker product of two matrices.
+
+    Parameters
+    ----------
+    a, b : matrix
+        SymPy or NumPy matrices.
+
+    Returns
+    -------
+    matrix
+    """
+    if isinstance(a, sp.MatrixBase) or isinstance(b, sp.MatrixBase):
+        return sp.kronecker_product(sp.Matrix(a), sp.Matrix(b))
+    return np.kron(a, b)
+
+
+def clebsch_gordan_decomposition(dim_a, dim_b) -> list[int]:
+    """Dimensions of the irreps in a tensor product of ``sl(2)`` irreps.
+
+    The dimensions run from ``|dim_a - dim_b| + 1`` to ``dim_a + dim_b - 1``
+    in steps of 2.
+
+    Parameters
+    ----------
+    dim_a, dim_b : int
+        Factor dimensions.
+
+    Returns
+    -------
+    list of int
+    """
+    start = abs(dim_a - dim_b) + 1
+    stop = dim_a + dim_b - 1
+    return list(range(start, stop + 1, 2))

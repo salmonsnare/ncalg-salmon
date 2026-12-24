@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ncalg-salmon"
-version = "0.2.0"
+version = "0.3.0"
 description = "Noncommutative-algebra computations: Weyl, Heisenberg, Toeplitz, and contact Weyl algebras, Moyal products, and related statistical mechanics."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -22,10 +22,14 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=7"]
-docs = ["mkdocs>=1.5", "mkdocstrings[python]>=0.25"]
+docs = [
+    "sphinx>=7.4",
+    "furo>=2024.8.6",
+]
 
 [project.urls]
 Homepage = "https://github.com/salmonsnare/ncalg-salmon"
+Documentation = "https://salmonsnare.github.io/ncalg-salmon/"
 
 [tool.setuptools.packages.find]
 include = ["ncalg*"]

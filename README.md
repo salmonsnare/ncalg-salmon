@@ -1,151 +1,264 @@
 # ncalg-salmon
 
-Python package for noncommutative polynomials and the quotients defined by
-rewriting rules: the Weyl algebra, the Heisenberg enveloping algebra, the
-Toeplitz algebra, and a contact extension with a central generator. Star
-products (normal order, anti-normal order, Moyal) and a few matrix models
-from statistical mechanics are included.
+ncalg-salmon is a Python library for noncommutative polynomials and the
+quotients defined by rewriting rules. It covers the Weyl algebra, enveloping
+algebras, q-deformed algebras, star products, and the matrix models used for
+entropy, quantum channels, and Gaussian states.
 
 Requires Python 3.10 or newer. Runtime dependencies are SymPy and NumPy.
 
-## Install
+## Documentation
+
+- [HTML documentation](https://salmonsnare.github.io/ncalg-salmon/)
+
+The sources are in [`docs/`](docs/index.rst). Build them with `bash docs/build.sh`.
+
+## Installation
 
 ```bash
 pip install -e .
-```
-
-Optional extras:
-
-```bash
 pip install -e ".[test]"
 pip install -e ".[docs]"
 ```
 
-## A short example
+## Quickstart
+
+The first Weyl algebra is the quotient of the free algebra on `x` and `d` by
+`[d, x] = 1`. Normal order puts `x` to the left of `d`.
 
 ```python
-from ncalg import weyl_a1, word, comm, format_poly
+from ncalg import comm, format_poly, weyl_a1, word
 
 A = weyl_a1()
-print(format_poly(A.reduce(word("dx"))))
-print(format_poly(A.reduce(comm(word("d"), word("xx")))))
+assert format_poly(A.reduce(word("dx"))) == "1*1 + 1*xd"
+assert format_poly(A.reduce(comm(word("d"), word("xx")))) == "2*x"
 ```
 
-```text
-1*1 + 1*xd
-2*x
-```
-
-`[d, x] = 1`, and the normal form puts `x` to the left of `d`.
-`format_poly` prints the unit as `1`.
-
-A parameter can appear as a coefficient. Specializing it recovers the
-rational Weyl algebra:
+`format_poly` prints the unit as `1`. A parameter can appear as a coefficient:
 
 ```python
 import sympy as sp
-from ncalg import Rewriter, word, format_poly
+from ncalg import Rewriter, format_poly, word
 
 hbar = sp.symbols("hbar")
-R = Rewriter({"dx": {"xd": 1, "": hbar}})
-normal = R.reduce(word("dxx"))
-print(format_poly(normal))
-print(format_poly(normal.subs({hbar: 1})))
+rules = Rewriter({"dx": {"xd": 1, "": hbar}})
+normal = rules.reduce(word("dxx"))
+assert format_poly(normal) == "2*hbar*x + 1*xxd"
+assert format_poly(normal.subs({hbar: 1})) == "2*x + 1*xxd"
 ```
 
-```text
-2*hbar*x + 1*xxd
-2*x + 1*xxd
-```
-
-The Heisenberg algebra is the same idea with `[X, Y] = Z` and `Z` central:
+The Heisenberg algebra uses the same pattern, with `[X, Y] = Z` and `Z` central:
 
 ```python
-from ncalg import heisenberg, word, comm, format_poly
+from ncalg import comm, format_poly, heisenberg, word
 
 H = heisenberg()
-print(format_poly(H.reduce(comm(word("X"), word("Y")))))
+assert format_poly(H.reduce(comm(word("X"), word("Y")))) == "1*Z"
 ```
 
-```text
-1*Z
+## Polynomials and I/O
+
+Words are strings of one-character generators. Coefficients may be rational or
+symbolic. `parse_poly` reads an expression, and `latex_poly`, `to_sympy`, and
+`to_json` write it back out.
+
+```python
+from fractions import Fraction
+from ncalg import from_json, from_sympy, latex_poly, parse_poly, to_json, to_sympy, word
+
+poly = parse_poly("2*x^2*d + 1/3")
+assert poly == 2 * word("xxd") + word("", Fraction(1, 3))
+assert latex_poly(poly) == r"\frac{1}{3} + 2 x^{2} d"
+assert from_sympy(to_sympy(word("dx"))) == word("dx")
+assert from_json(to_json(poly)) == poly
 ```
 
-The Moyal product on commutative polynomials satisfies `[u, v] = -I*hbar`:
+`substitute` replaces generators by polynomials. `reverse` reverses every word
+and is an anti-automorphism of the free algebra.
+
+```python
+from ncalg import reverse, substitute, weyl_a1, word
+
+image = substitute(word("dx"), {"d": word("d") + word("x"), "x": word("x")})
+assert image == word("dx") + word("xx")
+assert reverse(word("dxd")) == word("dxd")
+assert weyl_a1().reduce(word("dx") - word("xd")) == word("")
+```
+
+## Rewriting and constructions
+
+When every overlap of a rewriting system resolves, the irreducible words are a
+basis of the quotient. Knuth–Bendix completion repairs a system that is not
+confluent. The built-in failure example forces `x` to zero.
+
+```python
+from ncalg import complete, diamond_failure, word
+
+result = complete(diamond_failure().rewriter.rules, diamond_failure().alphabet)
+assert result.status == "confluent"
+assert not result.rewriter.reduce(word("x"))
+```
+
+A homomorphism is specified on generators and is well defined when the source
+relations map to zero. Tensor products let generators from different factors
+commute. The Weyl algebra is also an Ore extension of `k[x]`.
+
+```python
+from ncalg import AlgebraHom, heisenberg, tensor_product, weyl_a1, weyl_ore, word
+
+phi = AlgebraHom(heisenberg(), weyl_a1(), {"X": word("d"), "Y": word("x"), "Z": word("")})
+assert phi.is_well_defined()[0]
+assert tensor_product(weyl_a1("a", "c"), weyl_a1("b", "e")).check_confluence()[0]
+assert weyl_ore().reduce(word("dx") - word("xd")) == word("")
+```
+
+## Algebras
+
+Enveloping algebras are built from structure constants. The quantum plane
+satisfies `y x = q x y`. Clifford and Grassmann algebras use anticommutators,
+and the commutator of an associative product is a Lie bracket.
 
 ```python
 import sympy as sp
-from ncalg import moyal, u, v, hbar
+from ncalg import check_bracket_type, clifford, commutator_bracket, grassmann, q_weyl, quantum_plane, sl2, weyl_a1, word
 
-print(sp.factor(moyal(u, v) - moyal(v, u)))
+q = sp.symbols("q")
+assert sl2().reduce(word("ef") - word("fe")) == word("h")
+assert quantum_plane(q).reduce(word("yx")) == word("xy", q)
+assert q_weyl(1).reduce(word("dx")) == weyl_a1().reduce(word("dx"))
+assert grassmann("ab").reduce(word("aa")) == word("") * 0
+assert clifford("ab").reduce(word("ba")) == -word("ab")
+ok, failures = check_bracket_type(
+    commutator_bracket(weyl_a1()),
+    [word("x"), word("d"), word("xd")],
+    algebra=weyl_a1(),
+    kind="lie",
+)
+assert ok and failures == []
 ```
 
-## Layout
+## Series, Hopf algebras, and growth
 
-| Path | Contents |
+Truncated series support exponentials and the Baker–Campbell–Hausdorff
+formula. On the free algebra every generator is primitive. The first Weyl
+algebra has Gelfand–Kirillov dimension 2, and its truncated centre is the
+scalars.
+
+```python
+from fractions import Fraction
+from ncalg import bch, counit, exp_series, gk_dimension, heisenberg, hochschild_h0, weyl_a1, word
+
+assert (exp_series(word("x"), 5) * exp_series(-word("x"), 5)).polynomial() == word("")
+assert bch(word("X"), word("Y"), 3, heisenberg()) == word("X") + word("Y") + word("Z", Fraction(1, 2))
+assert counit(word("")) == 1
+assert gk_dimension(weyl_a1(), 6) == 2
+assert len(hochschild_h0(weyl_a1(), 3)[1]) == 1
+```
+
+## Phase space
+
+The Moyal product is the star product of Weyl ordering. Symbol maps identify a
+normal-ordered Weyl polynomial with a commutative polynomial, and ordering
+changes convert among normal, anti-normal, Weyl, and Born–Jordan symbols.
+
+```python
+import sympy as sp
+from ncalg import change_ordering, from_normal_symbol, moyal, normal_symbol, star_exponential, u, v, weyl_a1, word
+
+reduced = weyl_a1().reduce(word("dx"))
+assert from_normal_symbol(normal_symbol(reduced, deformation=1), deformation=1) == reduced
+assert sp.factor(moyal(u, v, deformation=1) - moyal(v, u, deformation=1)) == -sp.I
+weyl_symbol = change_ordering(u * v, "normal", "weyl", deformation=1)
+assert sp.expand(change_ordering(weyl_symbol, "weyl", "normal", deformation=1) - u * v) == 0
+assert star_exponential(0, 3, deformation=1) == 1
+```
+
+One-sided ideals in the Weyl algebra are detected by left Gröbner bases. The
+left ideal generated by `d` contains `x d` and does not contain `1`.
+
+```python
+from ncalg import in_left_ideal, left_groebner_basis, weyl_a1, word
+
+algebra = weyl_a1()
+basis = left_groebner_basis(algebra, [word("d")])
+assert in_left_ideal(word("xd"), basis, algebra)
+assert not in_left_ideal(word(""), basis, algebra)
+```
+
+## Representations and open systems
+
+Finite-dimensional `sl(2)` representations tensor as `1/2 ⊗ 1/2 = 0 ⊕ 1`.
+Kraus channels are checked by trace preservation and by the Choi matrix. A
+Bell state is entangled by the PPT criterion. A vacuum covariance has
+symplectic eigenvalue `1/2`.
+
+```python
+import numpy as np
+from ncalg import (
+    amplitude_damping_channel,
+    clebsch_gordan_decomposition,
+    is_physical_covariance,
+    partial_trace,
+    ppt_check,
+    quantum_mutual_information,
+    solve_lyapunov,
+    symplectic_eigenvalues,
+)
+
+assert clebsch_gordan_decomposition(2, 2) == [1, 3]
+channel = amplitude_damping_channel(0.8, 0.5)
+assert channel.is_trace_preserving() and channel.is_completely_positive()
+
+vector = np.array([1, 0, 0, 1], dtype=complex) / np.sqrt(2)
+bell = np.outer(vector, vector.conj())
+assert np.allclose(partial_trace(bell, (2, 2), [0]), 0.5 * np.eye(2))
+assert abs(quantum_mutual_information(bell, (2, 2)) - 2 * np.log(2)) < 1e-12
+assert not ppt_check(bell, (2, 2))[0]
+
+drift = np.array([[-1.0, 0.2], [0.0, -0.5]])
+solution = solve_lyapunov(drift, np.eye(2))
+assert np.linalg.norm(drift @ solution + solution @ drift.T + np.eye(2)) < 1e-10
+assert np.allclose(symplectic_eigenvalues(0.5 * np.eye(2)), [0.5])
+assert is_physical_covariance(0.5 * np.eye(2))
+```
+
+## Module overview
+
+| Module | Contents |
 | --- | --- |
-| `ncalg/poly.py` | Free algebra: words, product, commutator, symbolic coefficients |
-| `ncalg/rewrite.py` | Rewriting, overlaps, diamond lemma, rational nullspace |
-| `ncalg/algebras.py` | Weyl, Heisenberg, Toeplitz, contact, Laurent |
-| `ncalg/representations.py` | Differential operators, shifts, truncated matrices |
-| `ncalg/moyal.py` | Bidifferential products, vacuum symbol, one-sided inverses |
-| `ncalg/category.py` | Calculus operators, Pauli matrices, Casimir, derivations |
-| `ncalg/statmech.py` | Catalan moments, entropy, KMS, GKSL, Wigner functions |
+| `ncalg.poly` | Free algebra, substitution, reversal, supercommutators |
+| `ncalg.io` | Parser, LaTeX, SymPy, and JSON |
+| `ncalg.rewrite` | Rewriting, diamond lemma, Knuth–Bendix completion |
+| `ncalg.algebras` | Weyl, Heisenberg, Toeplitz, enveloping, q-deformed, Clifford |
+| `ncalg.morphisms` | Homomorphisms of quotient algebras |
+| `ncalg.growth` | Hilbert series and GK dimension |
+| `ncalg.hopf` | Coproduct, counit, and antipode |
+| `ncalg.hochschild` | Hochschild cohomology in degrees 0, 1, and 2 |
+| `ncalg.series` | Truncated series, BCH, and adjoint exponentials |
+| `ncalg.forms` | Universal derivations and 1-forms |
+| `ncalg.ideals` | One-sided Gröbner bases in the Weyl algebra |
+| `ncalg.brackets` | Lie, Jordan, and Leibniz checks |
+| `ncalg.moyal` | Star products, symbols, and ordering changes |
+| `ncalg.representations` | Differential actions, Fock matrices, `sl(2)` |
+| `ncalg.category` | Calculus operators and Pauli matrices |
+| `ncalg.statmech` | Entropy, channels, partial traces, Wigner functions |
+| `ncalg.gaussian` | Lyapunov and Riccati solvers for Gaussian covariances |
 
-Generators are single characters. The empty word is the unit. Coefficients
-may be rational or SymPy expressions; `NCPoly.subs` specializes parameters.
+Generators are single characters. The empty word is the unit.
 
 ## Examples
 
-Run from the repository root. A topic index is in `docs/topics.md`.
+The scripts in `examples/` print a pass or fail line for each identity they
+check. Documentation examples are executed by `python docs/check_examples.py`.
+
+## Development
 
 ```bash
-python examples/weyl_algebra.py
-python examples/heisenberg_algebra.py
-python examples/toeplitz_algebra.py
-python examples/product_formulas.py
-python examples/associativity.py
-python examples/statistical_mechanics.py
+pytest -W error
+python docs/check_examples.py
+python -m sphinx -W --keep-going -b html docs docs/_build/html
 ```
-
-| File | What it checks |
-| --- | --- |
-| `examples/weyl_algebra.py` | Normal order, Leibniz rule, simplicity, centre, `A_2` |
-| `examples/weyl_operators.py` | The same relations acting on a generic function |
-| `examples/worked_weyl.py` | `(x d)^n` and an `sl(2)` triple |
-| `examples/heisenberg_algebra.py` | PBW and the homomorphism onto the Weyl algebra |
-| `examples/heisenberg_identities.py` | `X^m Y^n` and the centre |
-| `examples/worked_heisenberg.py` | Low-degree normal forms |
-| `examples/toeplitz_algebra.py` | Basis `y^i x^j`, idempotent, matrix units |
-| `examples/toeplitz_shifts.py` | Unilateral shifts |
-| `examples/toeplitz_structure.py` | One-sided inverses, graded algebra, zero divisors |
-| `examples/worked_toeplitz.py` | Matrix units and 5 by 5 shift corners |
-| `examples/contact_weyl.py` | Central extension and the Euler derivation |
-| `examples/diamond_lemma.py` | An overlap that does not resolve; Laurent polynomials |
-| `examples/product_formulas.py` | Normal, anti-normal, and Moyal products |
-| `examples/bidifferential.py` | Composition of bidifferential operators and translations |
-| `examples/associativity.py` | Vacuum symbol and a divergent constant term |
-| `examples/moyal_translation.py` | Phase factor in a translation |
-| `examples/calculus_clifford.py` | Derivative, integral, Pauli matrices, Casimir |
-| `examples/statistical_mechanics.py` | Entropy, birth-death, KMS, amplitude damping |
-| `examples/matrix_models.py` | The same models as explicit matrices |
-| `examples/wigner_dynamics.py` | Wigner functions and a free Gaussian packet |
-| `examples/wigner_symbols.py` | Closed forms of the first two oscillator symbols |
-
-Each example prints a pass or fail line for every identity it checks, plus
-a few explicit normal forms, matrices, or numeric values. `wigner_symbols.py`
-prints the closed forms of the oscillator Wigner functions and the truncated
-thermal trace.
 
 ## License
 
 MIT. Copyright 2026 Tadachika Oki. See [LICENSE](LICENSE).
-
-## Tests and API docs
-
-```bash
-pytest
-mkdocs build
-```
-
-API pages are generated from the NumPy-style docstrings.

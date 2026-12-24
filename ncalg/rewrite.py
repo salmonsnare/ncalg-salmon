@@ -20,6 +20,8 @@ from ncalg.poly import (
     _is_zero,
     _mul_coeff,
     add,
+    reverse,
+    scale,
     word,
 )
 
@@ -252,6 +254,26 @@ class Rewriter:
                 bad.append((kind, left, right, text, left_n, right_n))
         return (not bad), bad, count
 
+    def complete(self, alphabet, order=None, **kw):
+        """Complete this system. See :func:`complete`.
+
+        Parameters
+        ----------
+        alphabet : str
+            Generators, one character each.
+        order : MonomialOrder, optional
+            Admissible monomial order. Default is :func:`deglex` of
+            ``alphabet``.
+        **kw
+            Limits passed to :func:`complete`, such as ``max_rules`` and
+            ``max_iterations``.
+
+        Returns
+        -------
+        CompletionResult
+        """
+        return complete(self.rules, alphabet, order=order, **kw)
+
     def normal_words(self, alphabet, maxlen):
         """List irreducible words of length at most ``maxlen``.
 
@@ -366,6 +388,446 @@ class QuotientAlgebra:
         from ncalg.poly import comm
 
         return self.reduce(comm(left, right))
+
+
+def opposite(algebra):
+    """Opposite quotient: reverse every rewriting rule.
+
+    If ``lhs -> rhs`` is a rule of ``algebra``, the opposite system has the
+    rule ``reverse(lhs) -> reverse(rhs)``. Reduction of ``reverse(p)`` in the
+    opposite algebra matches the reverse of the reduction of ``p``, after
+    writing both sides in the opposite normal order.
+
+    Parameters
+    ----------
+    algebra : QuotientAlgebra
+        Quotient whose rules are reversed.
+
+    Returns
+    -------
+    QuotientAlgebra
+        Opposite algebra on the same generators.
+
+    Examples
+    --------
+    >>> from ncalg import opposite, reverse, weyl_a1, word
+    >>> A = weyl_a1()
+    >>> Aop = opposite(A)
+    >>> Aop.reduce(reverse(word("dx"))) == reverse(A.reduce(word("dx")))
+    True
+    """
+    rules = {}
+    for lhs, rhs in algebra.rewriter.rules.items():
+        rules[lhs[::-1]] = reverse(rhs).terms
+    name = f"{algebra.name}^op" if algebra.name else "opposite"
+    return QuotientAlgebra(Rewriter(rules), algebra.alphabet, name)
+
+
+class MonomialOrder:
+    """A well-order on words compatible with concatenation.
+
+    Comparison is by a key tuple. The order is a monomial order when the key
+    is additive on concatenation of the weight part and the empty word is
+    strictly smallest among words.
+
+    Parameters
+    ----------
+    alphabet : str
+        Generators, one character each. The position in this string is the
+        lexicographic rank, with later letters larger.
+    weights : dict of str to int, optional
+        Positive weight of each letter. When omitted, every letter has
+        weight 1, which is degree-lexicographic order.
+    """
+
+    def __init__(self, alphabet, weights=None):
+        self.alphabet = alphabet
+        self.rank = {ch: i for i, ch in enumerate(alphabet)}
+        if weights is None:
+            self.weights = {ch: 1 for ch in alphabet}
+        else:
+            self.weights = {ch: int(weights.get(ch, 1)) for ch in alphabet}
+            for ch, weight in self.weights.items():
+                if weight <= 0:
+                    raise ValueError(
+                        f"monomial-order weights must be positive; "
+                        f"got {weight} for {ch!r}"
+                    )
+
+    def weight(self, text):
+        """Weighted length of ``text``.
+
+        Parameters
+        ----------
+        text : str
+            Word.
+
+        Returns
+        -------
+        int
+        """
+        unknown = len(self.alphabet) + 1
+        return sum(self.weights.get(ch, unknown) for ch in text)
+
+    def key(self, text):
+        """Sort key of a word: weighted length, then letter ranks.
+
+        Parameters
+        ----------
+        text : str
+            Word.
+
+        Returns
+        -------
+        tuple
+        """
+        unknown = len(self.alphabet)
+        ranks = tuple(self.rank.get(ch, unknown) for ch in text)
+        return (self.weight(text), ranks)
+
+    def compare(self, left, right):
+        """Compare two words.
+
+        Parameters
+        ----------
+        left, right : str
+            Words.
+
+        Returns
+        -------
+        int
+            ``-1`` if ``left < right``, ``0`` if equal, ``1`` if ``left > right``.
+        """
+        lk, rk = self.key(left), self.key(right)
+        if lk < rk:
+            return -1
+        if lk > rk:
+            return 1
+        return 0
+
+    def leading_word(self, poly):
+        """Largest word in the support of ``poly``.
+
+        Parameters
+        ----------
+        poly : NCPoly or dict
+            Nonzero polynomial.
+
+        Returns
+        -------
+        str
+
+        Raises
+        ------
+        ValueError
+            If ``poly`` is zero.
+        """
+        terms = poly.terms if isinstance(poly, NCPoly) else poly
+        if not terms:
+            raise ValueError("the zero polynomial has no leading word")
+        return max(terms, key=self.key)
+
+
+def deglex(alphabet):
+    """Degree-lexicographic order: length first, then alphabet position.
+
+    Parameters
+    ----------
+    alphabet : str
+        Generators, one character each. Later letters are larger.
+
+    Returns
+    -------
+    MonomialOrder
+    """
+    return MonomialOrder(alphabet)
+
+
+def weighted_deglex(alphabet, weights):
+    """Weighted degree, then lexicographic order by alphabet position.
+
+    Parameters
+    ----------
+    alphabet : str
+        Generators, one character each.
+    weights : dict of str to int
+        Positive weight of each letter. Missing letters have weight 1.
+
+    Returns
+    -------
+    MonomialOrder
+    """
+    return MonomialOrder(alphabet, weights)
+
+
+class CompletionResult:
+    """Result of Knuth–Bendix completion.
+
+    Parameters
+    ----------
+    rewriter : Rewriter
+        Interreduced rewriting system.
+    order : MonomialOrder
+        Order used to orient rules.
+    added : list of tuple
+        New rules ``(lhs, rhs)`` present at the end and absent from the input.
+    iterations : int
+        Number of completion loops performed.
+    status : str
+        ``"confluent"`` when every ambiguity resolves, otherwise ``"limit"``.
+    """
+
+    def __init__(self, rewriter, order, added, iterations, status):
+        self.rewriter = rewriter
+        self.order = order
+        self.added = added
+        self.iterations = iterations
+        self.status = status
+
+    def __repr__(self):
+        return (
+            f"CompletionResult(status={self.status!r}, "
+            f"iterations={self.iterations}, added={len(self.added)})"
+        )
+
+
+def _require_rational_rules(rules):
+    converted = {}
+    for lhs, rhs in rules.items():
+        terms = rhs.terms if isinstance(rhs, NCPoly) else rhs
+        converted_rhs = {}
+        for text, coeff in terms.items():
+            value = _as_coeff(coeff)
+            if isinstance(value, Fraction):
+                if value:
+                    converted_rhs[text] = value
+                continue
+            if isinstance(value, sp.Basic) and value.is_Rational:
+                rational = Fraction(int(value.p), int(value.q))
+                if rational:
+                    converted_rhs[text] = rational
+                continue
+            raise TypeError(
+                "completion requires rational coefficients; "
+                f"got symbolic value {coeff!r}. Specialize parameters first."
+            )
+        converted[lhs] = converted_rhs
+    return converted
+
+
+def _rule_polynomial(lhs, rhs):
+    return add(word(lhs), NCPoly(rhs), -1)
+
+
+def _orient_relation(poly, order):
+    """Orient ``poly = 0`` as a monic rule, or return ``None`` if ``poly`` is 0."""
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    if not terms:
+        return None
+    leading_word = order.leading_word(terms)
+    leading_coeff = terms[leading_word]
+    if not isinstance(leading_coeff, Fraction):
+        leading_coeff = _as_coeff(leading_coeff)
+    if not isinstance(leading_coeff, Fraction):
+        raise TypeError(
+            "completion requires rational coefficients; "
+            f"got symbolic leading coefficient {leading_coeff!r}"
+        )
+    if leading_coeff == 0:
+        return None
+    inverse = Fraction(1) / leading_coeff
+    monic = scale(terms, inverse)
+    rhs = add(word(leading_word), monic, -1)
+    return leading_word, rhs.terms
+
+
+def _lhs_reducible_by_other(lhs, rules):
+    for other in rules:
+        if other != lhs and other in lhs:
+            return True
+    return False
+
+
+def _interreduce(rules, order):
+    """Drop redundant left-hand sides and reduce right-hand sides."""
+    current = {lhs: dict(rhs) for lhs, rhs in rules.items()}
+    changed = True
+    while changed:
+        changed = False
+        # Re-orient any rule whose leading word is no longer the left-hand side
+        # after earlier reductions, then drop inclusions.
+        oriented = {}
+        for lhs, rhs in current.items():
+            relation = _rule_polynomial(lhs, rhs)
+            item = _orient_relation(relation, order)
+            if item is None:
+                changed = True
+                continue
+            new_lhs, new_rhs = item
+            if new_lhs != lhs or new_rhs != rhs:
+                changed = True
+            if new_lhs in oriented:
+                combined = add(
+                    _rule_polynomial(new_lhs, oriented[new_lhs]),
+                    _rule_polynomial(new_lhs, new_rhs),
+                    -1,
+                )
+                item = _orient_relation(combined, order)
+                changed = True
+                if item is None:
+                    oriented.pop(new_lhs, None)
+                    continue
+                new_lhs, new_rhs = item
+            oriented[new_lhs] = new_rhs
+        kept = {}
+        for lhs, rhs in oriented.items():
+            if _lhs_reducible_by_other(lhs, oriented):
+                changed = True
+                continue
+            kept[lhs] = rhs
+        reduced = {}
+        rewriter = Rewriter(kept)
+        for lhs, rhs in kept.items():
+            reduced_rhs = rewriter.reduce(rhs).terms
+            if reduced_rhs != rhs:
+                changed = True
+            reduced[lhs] = reduced_rhs
+        current = reduced
+    return current
+
+
+def _critical_polynomial(rewriter, kind, left, right, text):
+    if kind == "overlap":
+        suffix = text[len(left) :]
+        prefix = text[: len(text) - len(right)]
+        left_poly = _dict_mul(rewriter.rules[left], {suffix: Fraction(1)})
+        right_poly = _dict_mul({prefix: Fraction(1)}, rewriter.rules[right])
+    else:
+        i = left.find(right)
+        left_poly = rewriter.rules[left]
+        right_poly = _dict_mul(
+            _dict_mul({left[:i]: Fraction(1)}, rewriter.rules[right]),
+            {left[i + len(right) :]: Fraction(1)},
+        )
+    left_n = rewriter.reduce(left_poly)
+    right_n = rewriter.reduce(right_poly)
+    return add(left_n, right_n, -1)
+
+
+def complete(rules, alphabet, order=None, max_rules=200, max_iterations=1000):
+    """Knuth–Bendix completion of a noncommutative rewriting system.
+
+    Unresolved overlap and inclusion ambiguities contribute the difference of
+    the two reduced branches. Each nonzero difference is oriented by its
+    leading word in ``order``, with leading coefficient scaled to 1. Rules
+    are interreduced: a left-hand side that contains another left-hand side
+    is dropped, and right-hand sides are reduced. Completion need not
+    terminate, so the search stops with ``status="limit"`` when ``max_rules``
+    or ``max_iterations`` is reached.
+
+    Coefficients must be rational. Symbolic coefficients raise ``TypeError``.
+
+    Parameters
+    ----------
+    rules : dict of str to NCPoly or dict, or Rewriter
+        Input rewriting rules.
+    alphabet : str
+        Generators, one character each.
+    order : MonomialOrder, optional
+        Admissible order. Default is :func:`deglex` of ``alphabet``.
+    max_rules : int, optional
+        Maximum number of rules. Default 200.
+    max_iterations : int, optional
+        Maximum number of completion loops. Default 1000.
+
+    Returns
+    -------
+    CompletionResult
+        ``status`` is ``"confluent"`` or ``"limit"``. When the status is
+        ``"confluent"``, :meth:`Rewriter.check_confluence` succeeds.
+
+    Examples
+    --------
+    >>> from ncalg import complete, diamond_failure
+    >>> result = complete(diamond_failure().rewriter.rules, "xyz")
+    >>> result.status
+    'confluent'
+    >>> sorted(result.rewriter.rules)
+    ['x', 'yz']
+    """
+    if isinstance(rules, Rewriter):
+        rules = rules.rules
+    if order is None:
+        order = deglex(alphabet)
+    current = _require_rational_rules(rules)
+    input_lhs = set(current)
+    current = _interreduce(current, order)
+    added_history = []
+    iterations = 0
+    status = "limit"
+    while iterations < max_iterations:
+        iterations += 1
+        if len(current) > max_rules:
+            status = "limit"
+            break
+        rewriter = Rewriter(current)
+        ok, _failures, _count = rewriter.check_confluence()
+        if ok:
+            status = "confluent"
+            break
+        new_relations = []
+        for kind, left, right, text, _pre, _suf in rewriter.ambiguities():
+            if left not in rewriter.rules or right not in rewriter.rules:
+                continue
+            difference = rewriter.reduce(
+                _critical_polynomial(rewriter, kind, left, right, text)
+            )
+            if difference:
+                new_relations.append(difference)
+        if not new_relations:
+            # Ambiguities failed to resolve, but every difference reduced to
+            # zero after a fresh reduction. Rebuild and re-check.
+            current = _interreduce(current, order)
+            rewriter = Rewriter(current)
+            ok, _failures, _count = rewriter.check_confluence()
+            status = "confluent" if ok else "limit"
+            break
+        progressed = False
+        for relation in new_relations:
+            reduced = Rewriter(current).reduce(relation)
+            oriented = _orient_relation(reduced, order)
+            if oriented is None:
+                continue
+            lhs, rhs = oriented
+            if lhs in current and current[lhs] == rhs:
+                continue
+            current[lhs] = rhs
+            added_history.append((lhs, NCPoly(rhs)))
+            progressed = True
+            if len(current) > max_rules:
+                break
+        current = _interreduce(current, order)
+        if not progressed:
+            status = "limit"
+            break
+        if len(current) > max_rules:
+            status = "limit"
+            break
+    else:
+        rewriter = Rewriter(current)
+        ok, _failures, _count = rewriter.check_confluence()
+        status = "confluent" if ok else "limit"
+
+    rewriter = Rewriter(current)
+    if status != "confluent":
+        ok, _failures, _count = rewriter.check_confluence()
+        if ok:
+            status = "confluent"
+    added = []
+    for lhs, rhs in rewriter.rules.items():
+        if lhs not in input_lhs:
+            added.append((lhs, NCPoly(rhs)))
+    return CompletionResult(rewriter, order, added, iterations, status)
 
 
 def solve_nullspace(rows, ncols):
