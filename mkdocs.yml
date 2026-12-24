@@ -37,3 +37,4 @@ nav:
       - Star products: api/moyal.md
       - Calculus and Clifford: api/category.md
       - Statistical mechanics: api/statmech.md
+      - Gaussian states: api/gaussian.md

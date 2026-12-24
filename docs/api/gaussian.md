@@ -1,0 +1,3 @@
+# Gaussian states
+
+::: ncalg.gaussian

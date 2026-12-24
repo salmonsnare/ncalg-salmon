@@ -907,3 +907,364 @@ def p_function_gaussian(mean, covariance, deformation) -> sp.Expr:
     quadratic = (delta.T * reduced.inv() * delta)[0]
     norm = 2 * sp.pi * sp.sqrt(reduced.det())
     return sp.simplify(sp.exp(-quadratic / 2) / norm)
+
+
+def _as_matrix(matrix):
+    return np.array(matrix, dtype=complex)
+
+
+class KrausChannel:
+    """Quantum channel in Kraus form, or a linear map given by a callable.
+
+    Parameters
+    ----------
+    operators : sequence of numpy.ndarray or callable
+        Kraus operators ``E_k``. A callable is applied directly to a density
+        matrix; complete positivity is then read from the Choi matrix.
+    """
+
+    def __init__(self, operators):
+        if callable(operators):
+            self.operators = None
+            self._map = operators
+            probe = operators(np.eye(2, dtype=complex))
+            self.dimension = int(np.asarray(probe).shape[0])
+        else:
+            self.operators = [_as_matrix(operator) for operator in operators]
+            if not self.operators:
+                raise ValueError("KrausChannel needs at least one operator")
+            self.dimension = self.operators[0].shape[0]
+            self._map = None
+
+    def __call__(self, rho):
+        """Apply the channel, ``sum_k E_k rho E_k^dagger``.
+
+        Parameters
+        ----------
+        rho : numpy.ndarray
+            Density matrix.
+
+        Returns
+        -------
+        numpy.ndarray
+        """
+        state = _as_matrix(rho)
+        if self._map is not None:
+            return _as_matrix(self._map(state))
+        total = np.zeros_like(state)
+        for operator in self.operators:
+            total = total + operator @ state @ operator.conj().T
+        return total
+
+    def compose(self, other) -> "KrausChannel":
+        """Return ``self ∘ other``, applying ``other`` first.
+
+        Parameters
+        ----------
+        other : KrausChannel
+            Channel applied first.
+
+        Returns
+        -------
+        KrausChannel
+        """
+        if self.operators is not None and other.operators is not None:
+            operators = [
+                left @ right for left in self.operators for right in other.operators
+            ]
+            return KrausChannel(operators)
+        return KrausChannel(lambda rho: self(other(rho)))
+
+    def tensor(self, other) -> "KrausChannel":
+        """Tensor product of two channels.
+
+        Parameters
+        ----------
+        other : KrausChannel
+            Second factor.
+
+        Returns
+        -------
+        KrausChannel
+        """
+        if self.operators is None or other.operators is None:
+            raise ValueError("tensor products need Kraus operators")
+        operators = [
+            np.kron(left, right) for left in self.operators for right in other.operators
+        ]
+        return KrausChannel(operators)
+
+    def superoperator(self) -> np.ndarray:
+        """Column-stacked superoperator in Fortran order.
+
+        The convention matches :func:`lindblad_superoperator`:
+        ``vec(E rho E^dagger) = (E.conj() tensor E) vec(rho)``.
+
+        Returns
+        -------
+        numpy.ndarray
+        """
+        dim = self.dimension
+        if self.operators is None:
+            superoperator = np.zeros((dim * dim, dim * dim), dtype=complex)
+            for column in range(dim * dim):
+                unit = np.zeros(dim * dim, dtype=complex)
+                unit[column] = 1
+                image = self(unit.reshape(dim, dim, order="F"))
+                superoperator[:, column] = image.reshape(-1, order="F")
+            return superoperator
+        superoperator = np.zeros((dim * dim, dim * dim), dtype=complex)
+        for operator in self.operators:
+            superoperator = superoperator + np.kron(operator.conj(), operator)
+        return superoperator
+
+    def choi(self) -> np.ndarray:
+        """Choi matrix of the channel.
+
+        Returns
+        -------
+        numpy.ndarray
+        """
+        return choi_from_superoperator(self.superoperator(), self.dimension)
+
+    def is_trace_preserving(self, tol=1e-12) -> bool:
+        """Return whether the channel preserves the trace.
+
+        Parameters
+        ----------
+        tol : float, optional
+            Numerical tolerance.
+
+        Returns
+        -------
+        bool
+        """
+        if self.operators is not None:
+            total = np.zeros((self.dimension, self.dimension), dtype=complex)
+            for operator in self.operators:
+                total = total + operator.conj().T @ operator
+            return bool(np.allclose(total, np.eye(self.dimension), atol=tol))
+        for index in range(self.dimension):
+            unit = np.zeros((self.dimension, self.dimension), dtype=complex)
+            unit[index, index] = 1
+            if abs(np.trace(self(unit)) - 1) > tol:
+                return False
+        return True
+
+    def is_completely_positive(self, tol=1e-12) -> bool:
+        """Return whether the Choi matrix is positive semidefinite.
+
+        Parameters
+        ----------
+        tol : float, optional
+            Numerical tolerance.
+
+        Returns
+        -------
+        bool
+        """
+        eigenvalues = np.linalg.eigvalsh(self.choi())
+        return bool(np.min(eigenvalues.real) >= -tol)
+
+
+def depolarizing_channel(prob, dimension=2) -> KrausChannel:
+    """Depolarizing channel ``(1-p) rho + p I / dimension``.
+
+    Parameters
+    ----------
+    prob : float
+        Depolarizing probability in ``[0, 1]``.
+    dimension : int, optional
+        Hilbert-space dimension. Default 2.
+
+    Returns
+    -------
+    KrausChannel
+    """
+    if not 0 <= prob <= 1:
+        raise ValueError("depolarizing probability must lie in [0, 1]")
+    operators = []
+    # Kraus form: sqrt(1-p) I together with the completely depolarizing
+    # operators sqrt(p)/dimension |i><j|.
+    identity = np.eye(dimension, dtype=complex)
+    if prob < 1:
+        operators.append(np.sqrt(1 - prob) * identity)
+    scale = np.sqrt(prob) / dimension
+    if prob > 0:
+        for i in range(dimension):
+            for j in range(dimension):
+                unit = np.zeros((dimension, dimension), dtype=complex)
+                unit[i, j] = scale
+                operators.append(unit)
+    # The identity contribution above is not exactly the depolarizing channel.
+    # Use the callable form, which implements the convex combination directly.
+    def channel(rho):
+        state = _as_matrix(rho)
+        return (1 - prob) * state + prob * np.eye(dimension) * np.trace(state) / dimension
+
+    del operators
+    result = KrausChannel(channel)
+    result.dimension = dimension
+    return result
+
+
+def dephasing_channel(prob) -> KrausChannel:
+    """Qubit dephasing channel with Kraus operators ``sqrt(1-p) I`` and ``sqrt(p) Z``.
+
+    Parameters
+    ----------
+    prob : float
+        Dephasing probability in ``[0, 1]``.
+
+    Returns
+    -------
+    KrausChannel
+    """
+    if not 0 <= prob <= 1:
+        raise ValueError("dephasing probability must lie in [0, 1]")
+    identity = np.eye(2, dtype=complex)
+    pauli_z = np.array([[1, 0], [0, -1]], dtype=complex)
+    return KrausChannel([np.sqrt(1 - prob) * identity, np.sqrt(prob) * pauli_z])
+
+
+def amplitude_damping_channel(gamma, time) -> KrausChannel:
+    """Amplitude-damping channel used by :func:`amplitude_damping_choi`.
+
+    The excited state is the first basis vector. The jump probability is
+    ``1 - exp(-gamma * time)``.
+
+    Parameters
+    ----------
+    gamma, time : float
+        Rate and time.
+
+    Returns
+    -------
+    KrausChannel
+    """
+    prob = 1 - np.exp(-gamma * time)
+    e0 = np.array([[np.exp(-gamma * time / 2), 0], [0, 1]], dtype=complex)
+    e1 = np.array([[0, 0], [np.sqrt(prob), 0]], dtype=complex)
+    return KrausChannel([e0, e1])
+
+
+def partial_trace(rho, dims, keep) -> np.ndarray:
+    """Partial trace of a multipartite state.
+
+    Subsystem 0 is the leftmost Kronecker factor. ``keep`` lists the
+    subsystem indices that remain, in increasing order.
+
+    Parameters
+    ----------
+    rho : numpy.ndarray
+        Density matrix of dimension ``prod(dims)``.
+    dims : sequence of int
+        Subsystem dimensions.
+    keep : sequence of int
+        Subsystems to keep.
+
+    Returns
+    -------
+    numpy.ndarray
+    """
+    dims = list(dims)
+    keep = list(keep)
+    state = np.array(rho, dtype=complex).reshape(dims + dims)
+    traced = [index for index in range(len(dims)) if index not in keep]
+    # Trace matching bra and ket axes of each discarded subsystem, from the end.
+    for index in sorted(traced, reverse=True):
+        state = np.trace(state, axis1=index, axis2=index + len(dims))
+        dims.pop(index)
+    kept_dim = int(np.prod(dims)) if dims else 1
+    return state.reshape(kept_dim, kept_dim)
+
+
+def von_neumann_entropy(rho) -> float:
+    """Von Neumann entropy ``-Tr rho log rho`` with the natural logarithm.
+
+    Parameters
+    ----------
+    rho : numpy.ndarray
+        Density matrix.
+
+    Returns
+    -------
+    float
+    """
+    eigenvalues = np.linalg.eigvalsh(_as_matrix(rho)).real
+    entropy = 0.0
+    for value in eigenvalues:
+        if value > 0:
+            entropy -= float(value * np.log(value))
+    return entropy
+
+
+def quantum_mutual_information(rho, dims) -> float:
+    """Quantum mutual information ``S(rho_A) + S(rho_B) - S(rho_AB)``.
+
+    Parameters
+    ----------
+    rho : numpy.ndarray
+        Bipartite state.
+    dims : sequence of int
+        ``(dim_A, dim_B)``.
+
+    Returns
+    -------
+    float
+    """
+    rho_a = partial_trace(rho, dims, keep=[0])
+    rho_b = partial_trace(rho, dims, keep=[1])
+    return von_neumann_entropy(rho_a) + von_neumann_entropy(rho_b) - von_neumann_entropy(rho)
+
+
+def partial_transpose(rho, dims, subsystem) -> np.ndarray:
+    """Partial transpose on one subsystem.
+
+    Parameters
+    ----------
+    rho : numpy.ndarray
+        Multipartite state.
+    dims : sequence of int
+        Subsystem dimensions.
+    subsystem : int
+        Subsystem to transpose.
+
+    Returns
+    -------
+    numpy.ndarray
+    """
+    dims = list(dims)
+    state = np.array(rho, dtype=complex).reshape(dims + dims)
+    axes = list(range(2 * len(dims)))
+    axes[subsystem], axes[subsystem + len(dims)] = (
+        axes[subsystem + len(dims)],
+        axes[subsystem],
+    )
+    transposed = np.transpose(state, axes)
+    total = int(np.prod(dims))
+    return transposed.reshape(total, total)
+
+
+def ppt_check(rho, dims, tol=1e-12):
+    """Positive partial transpose test.
+
+    Parameters
+    ----------
+    rho : numpy.ndarray
+        Bipartite state.
+    dims : sequence of int
+        Subsystem dimensions.
+    tol : float, optional
+        Eigenvalue tolerance.
+
+    Returns
+    -------
+    is_ppt : bool
+        True when every eigenvalue of the partial transpose is at least ``-tol``.
+    eigenvalues : numpy.ndarray
+        Eigenvalues of the partial transpose on subsystem 1.
+    """
+    transposed = partial_transpose(rho, dims, subsystem=1)
+    eigenvalues = np.linalg.eigvalsh(transposed).real
+    return bool(np.min(eigenvalues) >= -tol), eigenvalues
