@@ -4,10 +4,10 @@ Words are Python strings. Each generator is one character. The empty word is
 the unit. Coefficients may be rational numbers or SymPy expressions.
 
 Exact rational coefficients are stored as :class:`fractions.Fraction`.
-Symbolic coefficients are stored as expanded SymPy expressions. A coefficient
+Symbolic coefficients are stored as cancelled SymPy expressions. A coefficient
 is treated as zero, and the corresponding term is omitted, when
-``sympy.expand(c) == 0``. Identities that ``expand`` does not detect, such as
-``sin(x)**2 + cos(x)**2 - 1``, are kept.
+``sympy.cancel(sympy.expand(c)) == 0``. Identities that this does not detect,
+such as ``sin(x)**2 + cos(x)**2 - 1``, are kept.
 """
 
 from __future__ import annotations
@@ -38,9 +38,12 @@ def _as_coeff(c):
         expanded = sp.expand(c)
         if expanded == 0:
             return Fraction(0)
-        if expanded.is_Rational:
-            return _from_rational_sympy(expanded)
-        return expanded
+        cancelled = sp.cancel(expanded)
+        if cancelled == 0:
+            return Fraction(0)
+        if cancelled.is_Rational:
+            return _from_rational_sympy(cancelled)
+        return cancelled
     try:
         return Fraction(c)
     except (TypeError, ValueError):
@@ -62,7 +65,7 @@ def _is_zero(c):
     """
     if isinstance(c, Fraction) or isinstance(c, int):
         return c == 0
-    return sp.expand(c) == 0
+    return sp.cancel(sp.expand(c)) == 0
 
 
 def _to_sympy(c):
@@ -664,6 +667,55 @@ def weighted_degree(text, weights):
     int
     """
     return sum(weights.get(ch, 0) for ch in text)
+
+
+def parity(text, odd_letters):
+    """Number of odd letters in a word, modulo 2.
+
+    Parameters
+    ----------
+    text : str
+        Word.
+    odd_letters : str or collection of str
+        Generators of odd parity. Letters not listed are even.
+
+    Returns
+    -------
+    int
+        ``0`` if the word is even, ``1`` if it is odd.
+    """
+    odd = set(odd_letters)
+    return sum(1 for ch in text if ch in odd) % 2
+
+
+def supercommutator(left, right, odd_letters):
+    """Graded commutator ``a b - (-1)^{|a||b|} b a``.
+
+    The bracket is computed on words and extended bilinearly. When both
+    arguments are even it agrees with :func:`comm`. Two odd elements give
+    the anticommutator. The result is not reduced.
+
+    Parameters
+    ----------
+    left, right : NCPoly or dict
+        Polynomials.
+    odd_letters : str or collection of str
+        Generators of odd parity.
+
+    Returns
+    -------
+    NCPoly
+    """
+    lt = left.terms if isinstance(left, NCPoly) else left
+    rt = right.terms if isinstance(right, NCPoly) else right
+    out = NCPoly()
+    for w1, a in lt.items():
+        for w2, b in rt.items():
+            sign = -1 if parity(w1, odd_letters) and parity(w2, odd_letters) else 1
+            coeff = _mul_coeff(_as_coeff(a), _as_coeff(b))
+            out._add_term(w1 + w2, coeff)
+            out._add_term(w2 + w1, _mul_coeff(coeff, -sign))
+    return out
 
 
 def stirling_second_kind(n, k):

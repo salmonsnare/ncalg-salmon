@@ -26,6 +26,8 @@ Run them from the repository root after `pip install -e .`.
 | `examples/matrix_models.py` | The same models with explicit matrices |
 | `examples/wigner_dynamics.py` | Wigner functions, free Gaussian packet, oscillator KMS |
 | `examples/wigner_symbols.py` | Closed forms of the first two oscillator Wigner functions |
+| `examples/q_algebras.py` | Quantum plane, q-Weyl algebra, and `U_q(sl_2)` |
+| `examples/ore_extensions.py` | Weyl algebra as an Ore extension, and an iterated `A_2` |
 
 Each example prints pass or fail for the identities in that topic, together
 with normal forms or numeric values when a single boolean is not enough.
