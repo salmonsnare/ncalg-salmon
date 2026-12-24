@@ -1,0 +1,3 @@
+# Brackets
+
+::: ncalg.brackets

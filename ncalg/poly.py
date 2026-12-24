@@ -412,28 +412,107 @@ def substitute_coefficients(poly, mapping):
     return out
 
 
-def substitute(poly, images):
-    """Apply a monoid homomorphism on letters.
+def _letter_image(letter, images):
+    """Return the image of ``letter`` as an :class:`NCPoly`.
 
-    Each generator is replaced by a word. One use is the map from the
+    Missing letters are left unchanged. String images are words, including
+    the empty word for the unit.
+    """
+    if letter not in images:
+        return word(letter)
+    image = images[letter]
+    if isinstance(image, str):
+        return word(image)
+    return NCPoly(image)
+
+
+def substitute(poly, images):
+    """Apply an algebra homomorphism on generators.
+
+    Each generator is replaced by a word or by a polynomial. Letters missing
+    from ``images`` are left unchanged. One use is the map from the
     Heisenberg enveloping algebra to the Weyl algebra given by ``X -> d``,
-    ``Y -> x``, and ``Z -> 1``.
+    ``Y -> x``, and ``Z -> 1``. Images that are sums, such as ``x -> x + d``,
+    are multiplied letter by letter in word order. The result is not reduced;
+    callers reduce in the target quotient.
 
     Parameters
     ----------
     poly : NCPoly or dict
         Polynomial.
-    images : dict of str to str
+    images : dict of str to str or NCPoly
+        Image of each letter. A string is a word; the empty string is the
+        unit. An :class:`NCPoly` image may be a sum or a scalar multiple.
+
+    Returns
+    -------
+    NCPoly
+        Substituted polynomial in the free algebra.
+
+    Examples
+    --------
+    >>> from ncalg import substitute, word
+    >>> substitute(word("xx"), {"x": word("x") + word("d")})
+    1*xx + 1*xd + 1*dx + 1*dd
+    """
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    if images and all(isinstance(image, str) for image in images.values()):
+        out = NCPoly()
+        for text, coeff in terms.items():
+            out._add_term("".join(images.get(ch, ch) for ch in text), coeff)
+        return out
+    out = NCPoly()
+    for text, coeff in terms.items():
+        image = word("")
+        for ch in text:
+            image = mul(image, _letter_image(ch, images))
+        out = add(out, image, coeff)
+    return out
+
+
+def substitute_letters(poly, images):
+    """Alias of :func:`substitute` with the general polynomial images.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    images : dict of str to str or NCPoly
         Image of each letter.
 
     Returns
     -------
     NCPoly
     """
+    return substitute(poly, images)
+
+
+def reverse(poly):
+    """Reverse every word. Anti-automorphism of the free algebra.
+
+    Coefficients are unchanged, including symbolic coefficients. The empty
+    word is fixed. The identities ``reverse(reverse(p)) == p`` and
+    ``reverse(p * q) == reverse(q) * reverse(p)`` hold.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+
+    Returns
+    -------
+    NCPoly
+
+    Examples
+    --------
+    >>> from ncalg import reverse, word
+    >>> reverse(word("dx") + word(""))
+    1*1 + 1*xd
+    """
     terms = poly.terms if isinstance(poly, NCPoly) else poly
     out = NCPoly()
-    for w, c in terms.items():
-        out._add_term("".join(images[ch] for ch in w), c)
+    for text, coeff in terms.items():
+        out._add_term(text[::-1], coeff)
     return out
 
 

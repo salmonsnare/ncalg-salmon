@@ -12,7 +12,7 @@ from fractions import Fraction
 import numpy as np
 import sympy as sp
 
-from ncalg.poly import NCPoly, _as_coeff, _is_zero
+from ncalg.poly import NCPoly, _as_coeff, _is_zero, reverse, scale, word
 
 
 def act_differential(poly, expr, variable, multiply="x", differentiate="d"):
@@ -57,6 +57,58 @@ def act_differential(poly, expr, variable, multiply="x", differentiate="d"):
             coeff = sp.sympify(coeff)
         total += coeff * image
     return sp.expand(total)
+
+
+def formal_adjoint(poly, multiply="x", differentiate="d", graded=False) -> NCPoly:
+    """Formal adjoint of a differential operator.
+
+    The default convention is the adjoint for the ``L^2(R)`` pairing
+    ``∫ (P f) g = ∫ f (P* g)``: multiplication by the coordinate is
+    self-adjoint, and differentiation is skew-adjoint. Each word is
+    reversed, and the coefficient is multiplied by ``(-1)`` for every
+    occurrence of ``differentiate``. Other letters are treated as
+    self-adjoint. The result is not reduced.
+
+    When ``graded=True``, the same anti-automorphism is applied on each
+    word. On the free algebra this agrees with the ungraded adjoint; the
+    flag records that the operator is read through the filtration by
+    order, whose leading term is the graded adjoint.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial in the letters ``multiply`` and ``differentiate``.
+    multiply : str, optional
+        Letter that multiplies by the coordinate. Default ``"x"``.
+    differentiate : str, optional
+        Letter that differentiates. Default ``"d"``.
+    graded : bool, optional
+        When False (default), the ``L^2(R)`` adjoint. When True, the same
+        reversal and signs, applied as the graded adjoint of each word.
+
+    Returns
+    -------
+    NCPoly
+        Formal adjoint. ``formal_adjoint`` is an involution, reverses
+        products, and sends ``d`` to ``-d``.
+
+    Examples
+    --------
+    >>> from ncalg import formal_adjoint, word
+    >>> formal_adjoint(word("d"))
+    -1*d
+    >>> formal_adjoint(word("dx"))
+    -1*xd
+    """
+    if graded not in (True, False):
+        raise TypeError("graded must be a bool")
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    reversed_poly = reverse(terms)
+    out = NCPoly()
+    for text, coeff in reversed_poly.terms.items():
+        sign = -1 if text.count(differentiate) % 2 else 1
+        out._add_term(text, scale(word("", coeff), sign).terms[""])
+    return out
 
 
 def differential_monomial_rank(max_index=5, max_power=12, coeff_degree=19):
