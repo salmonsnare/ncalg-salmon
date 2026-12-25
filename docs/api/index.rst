@@ -7,6 +7,7 @@ module. Docstrings are taken from the source and are written in English.
 .. toctree::
    :maxdepth: 1
 
+   alphabet
    poly
    io
    rewrite
@@ -18,6 +19,9 @@ module. Docstrings are taken from the source and are written in English.
    series
    forms
    ideals
+   characteristic
+   trace
+   ufnarovski
    brackets
    representations
    moyal

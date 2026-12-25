@@ -26,6 +26,79 @@ from ncalg.poly import (
 )
 
 
+class _AhoCorasick:
+    """Aho–Corasick automaton over rewriting left-hand sides."""
+
+    def __init__(self, patterns):
+        self.patterns = list(patterns)
+        self.index = {pattern: i for i, pattern in enumerate(self.patterns)}
+        self.next = [{}]
+        self.fail = [0]
+        self.output = [[]]
+        for pattern in self.patterns:
+            state = 0
+            for ch in pattern:
+                nxt = self.next[state].get(ch)
+                if nxt is None:
+                    nxt = len(self.next)
+                    self.next[state][ch] = nxt
+                    self.next.append({})
+                    self.fail.append(0)
+                    self.output.append([])
+                state = nxt
+            self.output[state].append(pattern)
+        from collections import deque
+
+        queue = deque()
+        for ch, nxt in self.next[0].items():
+            queue.append(nxt)
+        while queue:
+            state = queue.popleft()
+            for ch, nxt in self.next[state].items():
+                queue.append(nxt)
+                fallback = self.fail[state]
+                while fallback and ch not in self.next[fallback]:
+                    fallback = self.fail[fallback]
+                self.fail[nxt] = self.next[fallback].get(ch, 0)
+                if self.fail[nxt] == nxt:
+                    self.fail[nxt] = 0
+                self.output[nxt] = self.output[nxt] + self.output[self.fail[nxt]]
+
+    def first_match(self, text):
+        state = 0
+        best = None
+        for i, ch in enumerate(text):
+            while state and ch not in self.next[state]:
+                state = self.fail[state]
+            state = self.next[state].get(ch, 0)
+            for pattern in self.output[state]:
+                start = i - len(pattern) + 1
+                rank = self.index[pattern]
+                candidate = (start, rank, pattern)
+                if best is None or candidate < best:
+                    best = candidate
+        if best is None:
+            return None
+        return best[0], best[2]
+
+
+def build_matcher(rules):
+    """Compile an Aho–Corasick matcher for rewriting rules.
+
+    Parameters
+    ----------
+    rules : dict
+        Mapping of left-hand side words to right-hand sides.
+
+    Returns
+    -------
+    _AhoCorasick
+        Automaton whose :meth:`first_match` returns the same leftmost
+        match as the historical scan, including insertion-order ties.
+    """
+    return _AhoCorasick(list(rules))
+
+
 def _as_rules(rules):
     out = {}
     for lhs, rhs in rules.items():
@@ -114,9 +187,27 @@ class Rewriter:
     '1*1 + 1*xd'
     """
 
-    def __init__(self, rules):
+    def __init__(self, rules, matcher="scan"):
+        if matcher not in {"scan", "aho-corasick"}:
+            raise ValueError("matcher must be 'scan' or 'aho-corasick'")
         self.rules = _as_rules(rules)
+        self.matcher = matcher
         self.cache = {}
+        self._automaton = build_matcher(self.rules) if matcher == "aho-corasick" else None
+
+    def _first_match(self, text):
+        """Return ``(position, lhs)`` of the leftmost match, or ``None``.
+
+        Among rules that match at the leftmost position, the first rule in
+        insertion order wins, matching the historical scan.
+        """
+        if self.matcher == "aho-corasick":
+            return self._automaton.first_match(text)
+        for i in range(len(text)):
+            for lhs in self.rules:
+                if text.startswith(lhs, i):
+                    return i, lhs
+        return None
 
     def reduce_word(self, text):
         """Fully reduce one word.
@@ -134,15 +225,16 @@ class Rewriter:
         """
         if text in self.cache:
             return self.cache[text]
-        for i in range(len(text)):
-            for lhs, rhs in self.rules.items():
-                if text.startswith(lhs, i):
-                    pre, suf = text[:i], text[i + len(lhs) :]
-                    out = {}
-                    for rw, c in rhs.items():
-                        out = _dict_add(out, self.reduce_word(pre + rw + suf), c)
-                    self.cache[text] = out
-                    return out
+        matched = self._first_match(text)
+        if matched is not None:
+            i, lhs = matched
+            rhs = self.rules[lhs]
+            pre, suf = text[:i], text[i + len(lhs) :]
+            out = {}
+            for rw, c in rhs.items():
+                out = _dict_add(out, self.reduce_word(pre + rw + suf), c)
+            self.cache[text] = out
+            return out
         res = {text: Fraction(1)}
         self.cache[text] = res
         return res
@@ -318,10 +410,11 @@ class QuotientAlgebra:
     '1*1 + 1*xd'
     """
 
-    def __init__(self, rewriter, alphabet, name=""):
+    def __init__(self, rewriter, alphabet, name="", display_alphabet=None):
         self.rewriter = rewriter
         self.alphabet = alphabet
         self.name = name
+        self.display_alphabet = display_alphabet
 
     def reduce(self, poly):
         """Reduce ``poly`` to its normal form in this quotient.
@@ -335,7 +428,12 @@ class QuotientAlgebra:
         -------
         NCPoly
         """
-        return self.rewriter.reduce(poly)
+        reduced = self.rewriter.reduce(poly)
+        if self.display_alphabet is not None:
+            reduced.alphabet = self.display_alphabet
+        elif isinstance(poly, NCPoly) and poly.alphabet is not None:
+            reduced.alphabet = poly.alphabet
+        return reduced
 
     def normal_words(self, maxlen, alphabet=None):
         """Irreducible words of length at most ``maxlen``.
@@ -440,9 +538,12 @@ class MonomialOrder:
         weight 1, which is degree-lexicographic order.
     """
 
-    def __init__(self, alphabet, weights=None):
+    def __init__(self, alphabet, weights=None, kind="deglex", blocks=None, eliminated=None):
         self.alphabet = alphabet
         self.rank = {ch: i for i, ch in enumerate(alphabet)}
+        self.kind = kind
+        self.blocks = blocks
+        self.eliminated = set(eliminated or ())
         if weights is None:
             self.weights = {ch: 1 for ch in alphabet}
         else:
@@ -453,6 +554,8 @@ class MonomialOrder:
                         f"monomial-order weights must be positive; "
                         f"got {weight} for {ch!r}"
                     )
+        if kind not in {"deglex", "lex", "elim", "block"}:
+            raise ValueError(f"unknown monomial-order kind {kind!r}")
 
     def weight(self, text):
         """Weighted length of ``text``.
@@ -483,7 +586,49 @@ class MonomialOrder:
         """
         unknown = len(self.alphabet)
         ranks = tuple(self.rank.get(ch, unknown) for ch in text)
+        if self.kind == "lex":
+            # Acceptance ranking for ``lex("xy")``: length, then alphabet.
+            # The empty word is strictly smallest.
+            return (len(text), ranks)
+        if self.kind == "elim":
+            eliminated_count = sum(1 for ch in text if ch in self.eliminated)
+            return (eliminated_count, self.weight(text), ranks)
+        if self.kind == "block":
+            block_index = {ch: i for i, block in enumerate(self.blocks or ()) for ch in block}
+            block_weights = tuple(
+                sum(1 for ch in text if block_index.get(ch, -1) == i)
+                for i in range(len(self.blocks or ()))
+            )
+            # Later blocks are larger: compare block counts from the last block.
+            return (tuple(reversed(block_weights)), len(text), ranks)
         return (self.weight(text), ranks)
+
+    def is_admissible(self, maxlen=4) -> bool:
+        """Return whether the order is admissible on words up to ``maxlen``.
+
+        The empty word must be strictly smallest, and ``u < v`` must imply
+        ``a u b < a v b`` for concatenations that stay within ``maxlen``.
+        """
+        from itertools import product
+
+        alphabet = self.alphabet
+        words = [""]
+        for length in range(1, maxlen + 1):
+            words.extend("".join(item) for item in product(alphabet, repeat=length))
+        if any(self.compare(item, "") <= 0 for item in words if item):
+            return False
+        short = [item for item in words if len(item) <= max(0, maxlen - 1)]
+        for left in words:
+            for right in words:
+                if self.compare(left, right) >= 0:
+                    continue
+                for pre in short:
+                    for suf in short:
+                        if len(pre) + max(len(left), len(right)) + len(suf) > maxlen:
+                            continue
+                        if self.compare(pre + left + suf, pre + right + suf) >= 0:
+                            return False
+        return True
 
     def compare(self, left, right):
         """Compare two words.
@@ -541,6 +686,98 @@ def deglex(alphabet):
     MonomialOrder
     """
     return MonomialOrder(alphabet)
+
+
+def lex(alphabet):
+    """Length-then-lexicographic order.
+
+    On a finite alphabet the empty word is smallest. The ranking of
+    ``lex("xy")`` is ``x < y < xx < xy < yx < yy``. Pure lexicographic
+    comparison without a length component is not a well-order on words of
+    unbounded length in the same way; this implementation uses length first
+    so that the order is admissible.
+
+    Parameters
+    ----------
+    alphabet : str
+        Generators, one character each. Later letters are larger.
+
+    Returns
+    -------
+    MonomialOrder
+    """
+    order = MonomialOrder(alphabet, kind="lex")
+    if not order.is_admissible():
+        raise ValueError("lex order is not admissible")
+    return order
+
+
+def elim(alphabet, eliminated):
+    """Elimination order: words containing an eliminated letter are larger.
+
+    Inside the non-eliminated letters, and inside words that contain an
+    eliminated letter, comparison is degree-lexicographic.
+
+    Parameters
+    ----------
+    alphabet : str
+        Generators, one character each.
+    eliminated : str or sequence of str
+        Letters to eliminate.
+
+    Returns
+    -------
+    MonomialOrder
+    """
+    eliminated = list(eliminated)
+    missing = [ch for ch in eliminated if ch not in alphabet]
+    if missing:
+        raise ValueError(f"eliminated letters not in alphabet: {missing!r}")
+    order = MonomialOrder(alphabet, kind="elim", eliminated=eliminated)
+    if not order.is_admissible():
+        raise ValueError("elimination order is not admissible")
+    return order
+
+
+def block_order(blocks, inner="deglex"):
+    """Block order on a concatenation of disjoint alphabets.
+
+    Later blocks are larger. Inside a block the comparison is
+    degree-lexicographic when ``inner`` is ``"deglex"``.
+
+    Parameters
+    ----------
+    blocks : sequence of str
+        Disjoint alphabets whose concatenation is the full alphabet.
+    inner : str, optional
+        Inner order. Only ``"deglex"`` is implemented.
+
+    Returns
+    -------
+    MonomialOrder
+    """
+    if inner != "deglex":
+        raise ValueError("block_order currently supports inner='deglex' only")
+    alphabet = "".join(blocks)
+    if len(set(alphabet)) != len(alphabet):
+        raise ValueError("block alphabets must be disjoint")
+    order = MonomialOrder(alphabet, kind="block", blocks=tuple(blocks))
+    if not order.is_admissible():
+        raise ValueError("block order is not admissible")
+    return order
+
+
+def require_admissible(order):
+    """Raise ``ValueError`` when ``order`` is not admissible.
+
+    Parameters
+    ----------
+    order : MonomialOrder
+        Order to check.
+    """
+    if not order.is_admissible():
+        raise ValueError("monomial order is not admissible")
+    return order
 
 
 def weighted_deglex(alphabet, weights):

@@ -95,6 +95,14 @@ def _format_coeff(coeff):
     return text
 
 
+def _hash_coeff(coeff):
+    if isinstance(coeff, Fraction):
+        return (coeff.numerator, coeff.denominator)
+    if isinstance(coeff, int):
+        return (coeff, 1)
+    return ("sympy", sp.srepr(sp.expand(coeff)))
+
+
 def _subs_mapping(mapping):
     converted = {}
     for key, value in mapping.items():
@@ -127,8 +135,11 @@ class NCPoly:
     1*1 + 1*dx
     """
 
-    def __init__(self, terms=None):
+    def __init__(self, terms=None, alphabet=None):
         self.terms = {}
+        self.alphabet = alphabet
+        if isinstance(terms, NCPoly) and alphabet is None:
+            self.alphabet = terms.alphabet
         if terms:
             data = terms.terms if isinstance(terms, NCPoly) else terms
             for w, c in data.items():
@@ -150,6 +161,32 @@ class NCPoly:
                 return False
             return all(self.terms[w] == other[w] for w in self.terms)
         return NotImplemented
+
+    def __hash__(self):
+        """Hash the canonical term dictionary.
+
+        Equal polynomials have equal hashes. Rational coefficients are
+        hashed as numerator-denominator pairs. Symbolic coefficients are
+        hashed through ``sympy.srepr`` of the expanded expression, so
+        ``hbar`` and ``1*hbar`` agree after storage.
+        """
+        items = []
+        for text, coeff in self.terms.items():
+            items.append((text, _hash_coeff(coeff)))
+        names = None if self.alphabet is None else tuple(self.alphabet.names)
+        return hash((names, frozenset(items)))
+
+    def _repr_latex_(self):
+        """LaTeX representation for Jupyter rich display.
+
+        Returns
+        -------
+        str
+            ``latex_poly`` wrapped in ``$...$``.
+        """
+        from ncalg.io import latex_poly
+
+        return f"${latex_poly(self)}$"
 
     def __bool__(self):
         return bool(self.terms)
@@ -270,22 +307,34 @@ class NCPoly:
         return substitute_coefficients(self, mapping)
 
 
-def word(text="", coeff=1):
+def word(text="", coeff=1, alphabet=None):
     """Monomial ``coeff`` times the word ``text``.
 
     Parameters
     ----------
     text : str, optional
-        Word. The empty string is the unit. Each character is one generator.
+        Word. The empty string is the unit. Each character is one generator
+        unless ``alphabet`` names multi-character generators.
     coeff : coefficient, optional
         Coefficient: ``int``, ``Fraction``, ``sympy.Rational``, or a SymPy
         expression. Default is 1.
+    alphabet : Alphabet or sequence of str, optional
+        Display alphabet. Multi-character names are interned before storage.
 
     Returns
     -------
     NCPoly
     """
-    return NCPoly({text: coeff})
+    from ncalg.alphabet import coerce_alphabet
+
+    alphabet = coerce_alphabet(alphabet)
+    if alphabet is None or alphabet.one_character:
+        return NCPoly({text: coeff}, alphabet=alphabet)
+    if text and all(ch in alphabet._to_display for ch in text):
+        encoded = text
+    else:
+        encoded = alphabet.encode_word(text) if text else ""
+    return NCPoly({encoded: coeff}, alphabet=alphabet)
 
 
 def add(left, right, coeff=1):
@@ -303,6 +352,8 @@ def add(left, right, coeff=1):
     NCPoly
     """
     out = NCPoly(left)
+    if out.alphabet is None and isinstance(right, NCPoly):
+        out.alphabet = right.alphabet
     terms = right.terms if isinstance(right, NCPoly) else right
     for w, a in terms.items():
         out._add_term(w, _mul_coeff(_as_coeff(coeff), _as_coeff(a)))
@@ -324,6 +375,10 @@ def mul(left, right):
     lt = left.terms if isinstance(left, NCPoly) else left
     rt = right.terms if isinstance(right, NCPoly) else right
     out = NCPoly()
+    if isinstance(left, NCPoly) and left.alphabet is not None:
+        out.alphabet = left.alphabet
+    elif isinstance(right, NCPoly):
+        out.alphabet = right.alphabet
     for w1, a in lt.items():
         for w2, b in rt.items():
             out._add_term(w1 + w2, _mul_coeff(_as_coeff(a), _as_coeff(b)))
@@ -347,6 +402,8 @@ def scale(poly, coeff):
     """
     terms = poly.terms if isinstance(poly, NCPoly) else poly
     out = NCPoly()
+    if isinstance(poly, NCPoly):
+        out.alphabet = poly.alphabet
     for w, a in terms.items():
         out._add_term(w, _mul_coeff(_as_coeff(coeff), _as_coeff(a)))
     return out
@@ -520,6 +577,8 @@ def reverse(poly):
     """
     terms = poly.terms if isinstance(poly, NCPoly) else poly
     out = NCPoly()
+    if isinstance(poly, NCPoly):
+        out.alphabet = poly.alphabet
     for text, coeff in terms.items():
         out._add_term(text[::-1], coeff)
     return out
@@ -562,6 +621,58 @@ def leading(poly):
     return NCPoly({w: c for w, c in terms.items() if len(w) == deg})
 
 
+_SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+
+
+def pretty_poly(poly, unicode=True) -> str:
+    """Pretty-print a polynomial.
+
+    Unicode output uses superscript exponents. The ASCII fallback writes
+    ``x^2``. This printer does not replace :func:`format_poly`.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    unicode : bool, optional
+        When true, use superscript digits. Default true.
+
+    Returns
+    -------
+    str
+    """
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    alphabet = poly.alphabet if isinstance(poly, NCPoly) else None
+    if not terms:
+        return "0"
+    parts = []
+    for text in sorted(terms, key=lambda item: (len(item), item)):
+        letters = list(text)
+        if alphabet is not None and not alphabet.one_character:
+            letters = [alphabet.display_name(ch) for ch in text]
+        word_parts = []
+        i = 0
+        while i < len(letters):
+            j = i + 1
+            while j < len(letters) and letters[j] == letters[i]:
+                j += 1
+            exponent = j - i
+            name = letters[i]
+            if exponent == 1:
+                word_parts.append(name)
+            elif unicode:
+                word_parts.append(name + str(exponent).translate(_SUPERSCRIPT))
+            else:
+                word_parts.append(f"{name}^{exponent}")
+            i = j
+        body = "·".join(word_parts) if unicode and word_parts else " ".join(word_parts)
+        if not text:
+            body = "1"
+        coeff = terms[text]
+        parts.append(f"{_format_coeff(coeff)}*{body}")
+    return " + ".join(parts)
+
+
 def format_poly(poly):
     """Format a polynomial as ``coeff*word``, unit written ``1``.
 
@@ -582,11 +693,15 @@ def format_poly(poly):
         ``"0"`` when the polynomial is zero.
     """
     terms = poly.terms if isinstance(poly, NCPoly) else poly
+    alphabet = poly.alphabet if isinstance(poly, NCPoly) else None
     if not terms:
         return "0"
     parts = []
     for w in sorted(terms, key=lambda s: (len(s), s)):
-        parts.append(f"{_format_coeff(terms[w])}*{w or '1'}")
+        shown = w
+        if alphabet is not None and not alphabet.one_character:
+            shown = alphabet.decode_word(w)
+        parts.append(f"{_format_coeff(terms[w])}*{shown or '1'}")
     return " + ".join(parts)
 
 

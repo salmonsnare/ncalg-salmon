@@ -34,15 +34,18 @@ def _latex_coeff(coeff):
     return sp.latex(coeff)
 
 
-def _latex_word(text, generator_names):
+def _latex_word(text, generator_names, alphabet=None):
     if not text:
         return "1"
+    letters = list(text)
+    if alphabet is not None and not alphabet.one_character:
+        letters = [alphabet.display_name(ch) for ch in text]
     parts = []
     i = 0
-    while i < len(text):
-        ch = text[i]
+    while i < len(letters):
+        ch = letters[i]
         j = i + 1
-        while j < len(text) and text[j] == ch:
+        while j < len(letters) and letters[j] == ch:
             j += 1
         name = generator_names.get(ch, ch) if generator_names else ch
         exponent = j - i
@@ -83,12 +86,13 @@ def latex_poly(poly, generator_names=None) -> str:
     '2 x^{2} d + \\\\frac{1}{3}'
     """
     terms = _poly_terms(poly)
+    alphabet = poly.alphabet if isinstance(poly, NCPoly) else None
     if not terms:
         return "0"
     chunks = []
     for index, text in enumerate(_sorted_words(terms)):
         coeff = terms[text]
-        word_tex = _latex_word(text, generator_names)
+        word_tex = _latex_word(text, generator_names, alphabet)
         if isinstance(coeff, (Fraction, int)) and coeff < 0:
             sign = "-" if index == 0 else " - "
             abs_coeff = -coeff
@@ -116,9 +120,16 @@ def latex_poly(poly, generator_names=None) -> str:
 
 
 def _letter_symbols(poly, symbols):
-    letters = sorted({ch for text in _poly_terms(poly) for ch in text})
+    alphabet = poly.alphabet if isinstance(poly, NCPoly) else None
+    raw_letters = sorted({ch for text in _poly_terms(poly) for ch in text})
+    if alphabet is not None and not alphabet.one_character:
+        letters = raw_letters
+        display = {ch: alphabet.display_name(ch) for ch in letters}
+    else:
+        letters = raw_letters
+        display = {ch: ch for ch in letters}
     if symbols is None:
-        return {ch: sp.symbols(ch, commutative=False) for ch in letters}
+        return {ch: sp.symbols(display[ch], commutative=False) for ch in letters}
     if isinstance(symbols, dict):
         mapping = {}
         for ch in letters:
@@ -176,13 +187,14 @@ def _generator_map(generators, expr):
         mapping = {}
         for symbol in nc_symbols:
             name = str(symbol)
-            if len(name) != 1:
-                raise ValueError(
-                    "from_sympy needs one-character generator names, or an "
-                    f"explicit generators map; got symbol {name!r}"
-                )
+            if not name:
+                raise ValueError(f"from_sympy got an empty symbol name: {symbol!r}")
             mapping[symbol] = name
         return mapping
+    from ncalg.alphabet import Alphabet
+
+    if isinstance(generators, Alphabet):
+        generators = {name: name for name in generators.names}
     if isinstance(generators, dict):
         mapping = {}
         for key, value in generators.items():
@@ -221,6 +233,12 @@ def from_sympy(expr, generators=None) -> NCPoly:
     """
     expr = sp.expand(sp.sympify(expr))
     mapping = _generator_map(generators, expr)
+    display_names = [mapping[symbol] for symbol in mapping]
+    shared = None
+    if any(len(name) != 1 for name in display_names):
+        from ncalg.alphabet import Alphabet
+
+        shared = Alphabet(sorted(set(display_names), key=display_names.index))
 
     def convert(node):
         node = sp.expand(node)
@@ -251,14 +269,17 @@ def from_sympy(expr, generators=None) -> NCPoly:
             if node not in mapping:
                 raise ValueError(f"no generator letter for symbol {node!r}")
             letter = mapping[node]
-            if len(letter) != 1:
-                raise ValueError(
-                    f"generator letters must be one character; got {letter!r}"
-                )
-            return word(letter)
+            if not isinstance(letter, str) or not letter:
+                raise ValueError(f"generator names must be nonempty strings; got {letter!r}")
+            if shared is None:
+                return word(letter)
+            return word(shared.intern_name(letter), alphabet=shared)
         raise ValueError(f"cannot convert SymPy node {node!r} to NCPoly")
 
-    return convert(expr)
+    result = convert(expr)
+    if shared is not None:
+        result.alphabet = shared
+    return result
 
 
 def _coeff_to_json(coeff):
@@ -300,8 +321,232 @@ def to_json(poly) -> str:
         JSON object mapping each word to its coefficient string.
     """
     terms = _poly_terms(poly)
+    alphabet = poly.alphabet if isinstance(poly, NCPoly) else None
+    if alphabet is not None and not alphabet.one_character:
+        payload = {
+            "alphabet": list(alphabet.names),
+            "terms": {
+                alphabet.decode_word(text): _coeff_to_json(terms[text])
+                for text in _sorted_words(terms)
+            },
+        }
+        return json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
     payload = {text: _coeff_to_json(terms[text]) for text in _sorted_words(terms)}
     return json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
+
+
+def _order_to_json(order):
+    if order is None:
+        return None
+    payload = {
+        "kind": getattr(order, "kind", "deglex"),
+        "alphabet": order.alphabet,
+        "weights": dict(order.weights),
+    }
+    if getattr(order, "blocks", None):
+        payload["blocks"] = list(order.blocks)
+    if getattr(order, "eliminated", None):
+        payload["eliminated"] = sorted(order.eliminated)
+    return payload
+
+
+def _order_from_json(payload, alphabet):
+    from ncalg.rewrite import MonomialOrder, block_order, deglex, elim, lex, weighted_deglex
+
+    if not payload:
+        return deglex(alphabet)
+    kind = payload.get("kind", "deglex")
+    if kind == "lex":
+        return lex(alphabet)
+    if kind == "elim":
+        return elim(alphabet, payload.get("eliminated", ""))
+    if kind == "block":
+        return block_order(payload.get("blocks", [alphabet]))
+    weights = payload.get("weights")
+    if weights and any(int(value) != 1 for value in weights.values()):
+        return weighted_deglex(alphabet, weights)
+    return MonomialOrder(alphabet, weights)
+
+
+def _coeff_map_to_json(terms):
+    return {text: _coeff_to_json(terms[text]) for text in sorted(terms, key=lambda item: (len(item), item))}
+
+
+def algebra_to_json(algebra, order=None) -> str:
+    """Serialize a quotient algebra.
+
+    Parameters
+    ----------
+    algebra : QuotientAlgebra
+        Algebra to store.
+    order : MonomialOrder, optional
+        Order recorded with the presentation. Default is degree-lexicographic
+        order of the internal alphabet.
+
+    Returns
+    -------
+    str
+        JSON text.
+    """
+    display = getattr(algebra, "display_alphabet", None)
+    payload = {
+        "name": algebra.name,
+        "alphabet": algebra.alphabet,
+        "display_alphabet": None if display is None else list(display.names),
+        "rules": {
+            lhs: _coeff_map_to_json(rhs) for lhs, rhs in algebra.rewriter.rules.items()
+        },
+        "order": _order_to_json(order),
+    }
+    return json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
+
+
+def algebra_from_json(text) -> "QuotientAlgebra":
+    """Deserialize a quotient algebra written by :func:`algebra_to_json`.
+
+    Parameters
+    ----------
+    text : str
+        JSON text.
+
+    Returns
+    -------
+    QuotientAlgebra
+    """
+    from ncalg.alphabet import Alphabet
+    from ncalg.rewrite import QuotientAlgebra, Rewriter
+
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid algebra JSON: {exc}") from exc
+    if not isinstance(payload, dict) or "alphabet" not in payload or "rules" not in payload:
+        raise ValueError("algebra JSON must contain alphabet and rules")
+    alphabet = payload["alphabet"]
+    rules = {}
+    for lhs, rhs in payload["rules"].items():
+        if any(ch not in alphabet for ch in lhs):
+            raise ValueError(f"rule left-hand side uses an undeclared letter: {lhs!r}")
+        converted = {}
+        for word_text, coeff in rhs.items():
+            if any(ch not in alphabet for ch in word_text):
+                raise ValueError(
+                    f"rule right-hand side uses an undeclared letter: {word_text!r}"
+                )
+            converted[word_text] = _coeff_from_json(coeff)
+        rules[lhs] = converted
+    display = payload.get("display_alphabet")
+    display_alphabet = Alphabet(display) if display else None
+    return QuotientAlgebra(
+        Rewriter(rules), alphabet, payload.get("name", ""), display_alphabet
+    )
+
+
+def rewriter_to_json(rewriter, alphabet) -> str:
+    """Serialize a rewriting system.
+
+    Parameters
+    ----------
+    rewriter : Rewriter
+        System to store.
+    alphabet : str
+        Internal alphabet.
+
+    Returns
+    -------
+    str
+    """
+    payload = {
+        "alphabet": alphabet,
+        "matcher": getattr(rewriter, "matcher", "scan"),
+        "rules": {
+            lhs: _coeff_map_to_json(rhs) for lhs, rhs in rewriter.rules.items()
+        },
+    }
+    return json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
+
+
+def rewriter_from_json(text):
+    """Deserialize a rewriting system.
+
+    Parameters
+    ----------
+    text : str
+        JSON text.
+
+    Returns
+    -------
+    rewriter : Rewriter
+    alphabet : str
+    """
+    from ncalg.rewrite import Rewriter
+
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid rewriter JSON: {exc}") from exc
+    algebra = algebra_from_json(
+        json.dumps(
+            {
+                "alphabet": payload.get("alphabet"),
+                "rules": payload.get("rules"),
+                "name": "",
+            }
+        )
+    )
+    matcher = payload.get("matcher", "scan")
+    return Rewriter(algebra.rewriter.rules, matcher=matcher), algebra.alphabet
+
+
+def hom_to_json(hom) -> str:
+    """Serialize an algebra homomorphism.
+
+    Parameters
+    ----------
+    hom : AlgebraHom
+        Homomorphism.
+
+    Returns
+    -------
+    str
+    """
+    payload = {
+        "source": json.loads(algebra_to_json(hom.source)),
+        "target": json.loads(algebra_to_json(hom.target)),
+        "images": {
+            letter: _coeff_map_to_json(poly.terms) for letter, poly in hom.images.items()
+        },
+    }
+    return json.dumps(payload, ensure_ascii=True, separators=(",", ":"))
+
+
+def hom_from_json(text):
+    """Deserialize a homomorphism written by :func:`hom_to_json`.
+
+    Parameters
+    ----------
+    text : str
+        JSON text.
+
+    Returns
+    -------
+    AlgebraHom
+    """
+    from ncalg.morphisms import AlgebraHom
+    from ncalg.poly import NCPoly
+
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid homomorphism JSON: {exc}") from exc
+    source = algebra_from_json(json.dumps(payload["source"]))
+    target = algebra_from_json(json.dumps(payload["target"]))
+    images = {}
+    for letter, terms in payload["images"].items():
+        images[letter] = NCPoly(
+            {word_text: _coeff_from_json(coeff) for word_text, coeff in terms.items()}
+        )
+    return AlgebraHom(source, target, images)
 
 
 def from_json(text) -> NCPoly:
@@ -319,14 +564,27 @@ def from_json(text) -> NCPoly:
     payload = json.loads(text)
     if not isinstance(payload, dict):
         raise ValueError("JSON polynomial must be an object of word to coefficient")
+    alphabet = None
+    raw_terms = payload
+    if "alphabet" in payload and "terms" in payload:
+        from ncalg.alphabet import Alphabet
+
+        alphabet = Alphabet(payload["alphabet"])
+        raw_terms = payload["terms"]
+        if not isinstance(raw_terms, dict):
+            raise ValueError("JSON polynomial terms must be an object")
     terms = {}
-    for key, value in payload.items():
+    for key, value in raw_terms.items():
         if not isinstance(key, str):
             raise ValueError(f"JSON words must be strings; got {key!r}")
         coeff = _coeff_from_json(value)
         if not _is_zero(coeff):
-            terms[key] = coeff
-    return NCPoly(terms)
+            stored = key
+            if alphabet is not None and not alphabet.one_character:
+                pieces = key.split("*") if key else []
+                stored = "".join(alphabet.intern_name(piece) for piece in pieces)
+            terms[stored] = coeff
+    return NCPoly(terms, alphabet=alphabet)
 
 
 class _ParseError(ValueError):
@@ -335,10 +593,13 @@ class _ParseError(ValueError):
 
 class _Parser:
     def __init__(self, text, alphabet=None, symbols=None):
+        from ncalg.alphabet import coerce_alphabet
+
         self.text = text
         self.n = len(text)
         self.i = 0
-        self.alphabet = None if alphabet is None else list(alphabet)
+        self.alphabet_obj = coerce_alphabet(alphabet)
+        self.alphabet = None if self.alphabet_obj is None else list(self.alphabet_obj.names)
         self.alphabet_set = None if self.alphabet is None else set(self.alphabet)
         self.symbols = set(symbols or [])
         self.symbol_objects = {name: sp.symbols(name) for name in self.symbols}
@@ -501,24 +762,18 @@ class _Parser:
                 self.i = start
                 self.error(f"invalid generator word {name!r}")
             return word(name)
-        # Split a concatenation of alphabet names, longest match first.
-        letters = sorted(self.alphabet, key=len, reverse=True)
-        pieces = []
-        rest = name
-        while rest:
-            match = next((letter for letter in letters if rest.startswith(letter)), None)
-            if match is None:
-                self.i = start
-                self.error(f"unknown generator or symbol {name!r}")
-            pieces.append(match)
-            rest = rest[len(match) :]
-        if any(len(piece) != 1 for piece in pieces):
+        from ncalg.alphabet import tokenize_word
+
+        try:
+            pieces = tokenize_word(name, self.alphabet)
+        except ValueError as exc:
             self.i = start
-            self.error(
-                "generators must be one character; "
-                f"got {pieces!r} from {name!r}"
-            )
-        return word("".join(pieces))
+            self.error(str(exc))
+        encoded = "".join(self.alphabet_obj.intern_name(piece) for piece in pieces)
+        poly = word(encoded)
+        if self.alphabet_obj is not None and not self.alphabet_obj.one_character:
+            poly.alphabet = self.alphabet_obj
+        return poly
 
 
 def parse_poly(text, alphabet=None, symbols=None) -> NCPoly:
