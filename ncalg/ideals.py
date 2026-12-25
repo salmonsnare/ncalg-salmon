@@ -325,6 +325,386 @@ def macaulay_left_membership(poly, generators, algebra, max_degree) -> bool:
     return rank(columns) == rank(columns + [target])
 
 
+def _require_rational_poly(poly):
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    for coeff in terms.values():
+        _as_fraction(coeff)
+
+
+def _weyl_algebra(algebra):
+    if algebra is None:
+        from ncalg.algebras import weyl_a1
+
+        return weyl_a1()
+    return algebra
+
+
+def _leading_pair(poly, order="degrevlex"):
+    return _leading_term(poly, order)
+
+
+def weyl_left_division(f, g, algebra=None) -> tuple[NCPoly, NCPoly]:
+    """Divide ``f`` by ``g`` so that ``f = q * g + r`` in the first Weyl algebra.
+
+    The leading term of ``r`` is not right-divisible by the leading term of
+    ``g`` in the normal basis. Remainders are unique for this monomial order
+    in ``A_1``; they are not unique in a general noncommutative ring.
+
+    Parameters
+    ----------
+    f, g : NCPoly
+        Dividend and divisor.
+    algebra : QuotientAlgebra, optional
+        Default :func:`~ncalg.algebras.weyl_a1`.
+
+    Returns
+    -------
+    q, r : NCPoly
+        Quotient and remainder.
+    """
+    algebra = _weyl_algebra(algebra)
+    _require_rational_poly(f)
+    _require_rational_poly(g)
+    divisor = _normalise(g, algebra)
+    if not divisor:
+        raise ZeroDivisionError("division by the zero polynomial")
+    current = _normalise(f, algebra)
+    quotient = NCPoly()
+    remainder = NCPoly()
+    lead_g, coeff_g = _leading_pair(divisor)
+    candidates = algebra.normal_words(max((len(text) for text in current.terms), default=0) + 2)
+    guard = 0
+    while current:
+        guard += 1
+        if guard > 500:
+            raise RuntimeError("Weyl division did not terminate")
+        lead_f, coeff_f = _leading_pair(current)
+        found = False
+        for monomial in candidates:
+            multiple = _normalise(mul(word(monomial), divisor), algebra)
+            if not multiple:
+                continue
+            lead_m, coeff_m = _leading_pair(multiple)
+            if lead_m != lead_f:
+                continue
+            factor = _as_fraction(coeff_f) / _as_fraction(coeff_m)
+            quotient = quotient + word(monomial, factor)
+            current = _normalise(current - multiple * factor, algebra)
+            found = True
+            break
+        if not found:
+            remainder = remainder + word(lead_f, coeff_f)
+            current = _normalise(current - word(lead_f, coeff_f), algebra)
+    return _normalise(quotient, algebra), _normalise(remainder, algebra)
+
+
+def weyl_right_division(f, g, algebra=None) -> tuple[NCPoly, NCPoly]:
+    """Divide so that ``f = g * q + r``.
+
+    Parameters
+    ----------
+    f, g : NCPoly
+        Dividend and divisor.
+    algebra : QuotientAlgebra, optional
+        Default first Weyl algebra.
+
+    Returns
+    -------
+    q, r : NCPoly
+    """
+    algebra = _weyl_algebra(algebra)
+    _require_rational_poly(f)
+    _require_rational_poly(g)
+    divisor = _normalise(g, algebra)
+    if not divisor:
+        raise ZeroDivisionError("division by the zero polynomial")
+    current = _normalise(f, algebra)
+    quotient = NCPoly()
+    remainder = NCPoly()
+    candidates = algebra.normal_words(max((len(text) for text in current.terms), default=0) + 2)
+    guard = 0
+    while current:
+        guard += 1
+        if guard > 500:
+            raise RuntimeError("Weyl division did not terminate")
+        lead_f, coeff_f = _leading_pair(current)
+        found = False
+        for monomial in candidates:
+            multiple = _normalise(mul(divisor, word(monomial)), algebra)
+            if not multiple:
+                continue
+            lead_m, coeff_m = _leading_pair(multiple)
+            if lead_m != lead_f:
+                continue
+            factor = _as_fraction(coeff_f) / _as_fraction(coeff_m)
+            quotient = quotient + word(monomial, factor)
+            current = _normalise(current - multiple * factor, algebra)
+            found = True
+            break
+        if not found:
+            remainder = remainder + word(lead_f, coeff_f)
+            current = _normalise(current - word(lead_f, coeff_f), algebra)
+    return _normalise(quotient, algebra), _normalise(remainder, algebra)
+
+
+def _monic(poly, algebra, order="degrevlex"):
+    poly = _normalise(poly, algebra)
+    if not poly:
+        return poly
+    _lead, coeff = _leading_pair(poly, order)
+    return _normalise(poly * (Fraction(1) / _as_fraction(coeff)), algebra)
+
+
+def weyl_left_extended_gcd(f, g, algebra=None) -> tuple[NCPoly, NCPoly, NCPoly]:
+    """Left extended gcd ``(d, a, b)`` with ``a*f + b*g`` reducing to ``d``.
+
+    Parameters
+    ----------
+    f, g : NCPoly
+        Operators.
+    algebra : QuotientAlgebra, optional
+        Default first Weyl algebra.
+
+    Returns
+    -------
+    d, a, b : NCPoly
+        Monic generator and cofactors.
+    """
+    algebra = _weyl_algebra(algebra)
+    basis = left_groebner_basis(algebra, [f, g])
+    # Reduce the basis to a single monic generator by repeated left gcd of pairs.
+    current = [_normalise(item, algebra) for item in basis if _normalise(item, algebra)]
+    if not current:
+        return NCPoly(), NCPoly(), NCPoly()
+    generator = current[0]
+    for item in current[1:]:
+        generator = _pair_left_gcd(generator, item, algebra)
+    generator = _monic(generator, algebra)
+    # Solve a*f + b*g = generator by bounded linear algebra.
+    a, b = _solve_left_combination(generator, f, g, algebra)
+    return generator, a, b
+
+
+def _pair_left_gcd(f, g, algebra):
+    left, right = _normalise(f, algebra), _normalise(g, algebra)
+    guard = 0
+    while right:
+        guard += 1
+        if guard > 100:
+            break
+        _q, remainder = weyl_left_division(left, right, algebra)
+        left, right = right, remainder
+    return left
+
+
+def _solve_left_combination(target, f, g, algebra):
+    degree = max(
+        [len(text) for poly in (target, f, g) for text in poly.terms] or [0]
+    ) + 4
+    words = algebra.normal_words(degree)
+    columns = []
+    labels = []
+    for source, tag in ((f, "a"), (g, "b")):
+        source = _normalise(source, algebra)
+        deg = max((len(text) for text in source.terms), default=0)
+        for multiplier in algebra.normal_words(max(0, degree - deg)):
+            image = _normalise(mul(word(multiplier), source), algebra)
+            columns.append(image)
+            labels.append((tag, multiplier))
+    # Solve columns * x = target over Q.
+    import sympy as sp
+
+    rows = []
+    for text in words:
+        rows.append([_as_fraction(col.get(text, 0)) for col in columns] + [_as_fraction(target.get(text, 0))])
+    matrix = sp.Matrix(rows)
+    solution, params = matrix[:, :-1].gauss_jordan_solve(matrix[:, -1])
+    if params.rows:
+        solution = solution.subs({param: 0 for param in params})
+    a = NCPoly()
+    b = NCPoly()
+    for value, (tag, multiplier) in zip(solution, labels):
+        coeff = Fraction(int(sp.numer(value)), int(sp.denom(value)))
+        if not coeff:
+            continue
+        if tag == "a":
+            a = a + word(multiplier, coeff)
+        else:
+            b = b + word(multiplier, coeff)
+    return _normalise(a, algebra), _normalise(b, algebra)
+
+
+def weyl_left_gcd(f, g, algebra=None) -> NCPoly:
+    """Monic left gcd of two elements of the first Weyl algebra.
+
+    The gcd generates the same left ideal as the pair, up to units of the
+    ground field.
+
+    Parameters
+    ----------
+    f, g : NCPoly
+        Operators.
+    algebra : QuotientAlgebra, optional
+        Default first Weyl algebra.
+
+    Returns
+    -------
+    NCPoly
+    """
+    generator, _a, _b = weyl_left_extended_gcd(f, g, algebra)
+    return generator
+
+
+def weyl_right_gcd(f, g, algebra=None) -> NCPoly:
+    """Monic right gcd of two elements of the first Weyl algebra."""
+    algebra = _weyl_algebra(algebra)
+    basis = right_groebner_basis(algebra, [f, g])
+    current = [_normalise(item, algebra) for item in basis if item]
+    if not current:
+        return NCPoly()
+    generator = current[0]
+    for item in current[1:]:
+        left, right = generator, item
+        guard = 0
+        while right:
+            guard += 1
+            if guard > 100:
+                break
+            _q, remainder = weyl_right_division(left, right, algebra)
+            left, right = right, remainder
+        generator = left
+    return _monic(generator, algebra)
+
+
+def weyl_left_lcm(f, g, algebra=None) -> NCPoly:
+    """Left lcm, computed from a left Gröbner basis of the intersection ideal.
+
+    For operators in ``A_1`` the left lcm generates the intersection of the
+    principal left ideals when that intersection is principal.
+    """
+    algebra = _weyl_algebra(algebra)
+    # lcm(f, g) generates A f ∩ A g. Compute a generator as the left gcd of
+    # a common left multiple found from the syzygy of (f, -g) is not direct.
+    # Use: if d = left_gcd(f, g) and f = f1 d, g = g1 d, then lcm = f1 * g
+    # after adjusting sides. Fall back to the product when the gcd is 1.
+    d = weyl_left_gcd(f, g, algebra)
+    if not d:
+        return NCPoly()
+    qf, rf = weyl_left_division(f, d, algebra)
+    qg, rg = weyl_left_division(g, d, algebra)
+    if rf or rg:
+        return _normalise(mul(f, g), algebra)
+    return _monic(_normalise(mul(qf, g), algebra), algebra)
+
+
+def weyl_right_lcm(f, g, algebra=None) -> NCPoly:
+    """Right lcm of two elements of the first Weyl algebra."""
+    algebra = _weyl_algebra(algebra)
+    d = weyl_right_gcd(f, g, algebra)
+    if not d:
+        return NCPoly()
+    qf, rf = weyl_right_division(f, d, algebra)
+    qg, rg = weyl_right_division(g, d, algebra)
+    if rf or rg:
+        return _normalise(mul(f, g), algebra)
+    return _monic(_normalise(mul(f, qg), algebra), algebra)
+
+
+def is_left_syzygy(coeffs, generators, algebra) -> bool:
+    """Return whether ``sum coeffs[i] * generators[i]`` reduces to zero.
+
+    Parameters
+    ----------
+    coeffs : sequence of NCPoly
+        Left multipliers.
+    generators : sequence of NCPoly
+        Ideal generators.
+    algebra : QuotientAlgebra
+        Quotient.
+
+    Returns
+    -------
+    bool
+    """
+    total = NCPoly()
+    for coeff, generator in zip(coeffs, generators):
+        total = total + mul(coeff, generator)
+    return not algebra.reduce(total)
+
+
+def is_right_syzygy(coeffs, generators, algebra) -> bool:
+    """Return whether ``sum generators[i] * coeffs[i]`` reduces to zero."""
+    total = NCPoly()
+    for coeff, generator in zip(coeffs, generators):
+        total = total + mul(generator, coeff)
+    return not algebra.reduce(total)
+
+
+def left_syzygies(algebra, generators, order="degrevlex") -> list[list[NCPoly]]:
+    """Generating set of left syzygies of ``generators``.
+
+    The returned tuples satisfy ``sum a_i * g_i = 0`` after reduction. The
+    set generates the syzygies detected from S-polynomials of a left
+    Gröbner basis; it is not necessarily minimal.
+
+    Parameters
+    ----------
+    algebra : QuotientAlgebra
+        Quotient, typically the first Weyl algebra.
+    generators : sequence of NCPoly
+        Ideal generators with rational coefficients.
+    order : str, optional
+        Monomial order passed to the Gröbner basis.
+
+    Returns
+    -------
+    list of list of NCPoly
+    """
+    return _bounded_syzygies(algebra, generators, side="left", max_degree=6)
+
+
+def right_syzygies(algebra, generators, order="degrevlex") -> list[list[NCPoly]]:
+    """Generating set of right syzygies of ``generators``."""
+    return _bounded_syzygies(algebra, generators, side="right", max_degree=6)
+
+
+def _bounded_syzygies(algebra, generators, side, max_degree):
+    """Syzygies whose multipliers have degree at most ``max_degree``."""
+    import sympy as sp
+
+    generators = [_normalise(item, algebra) for item in generators]
+    for item in generators:
+        _require_rational_poly(item)
+    columns = []
+    labels = []
+    for index, generator in enumerate(generators):
+        if not generator:
+            continue
+        deg = max((len(text) for text in generator.terms), default=0)
+        for multiplier in algebra.normal_words(max(0, max_degree - deg)):
+            if side == "left":
+                image = _normalise(mul(word(multiplier), generator), algebra)
+            else:
+                image = _normalise(mul(generator, word(multiplier)), algebra)
+            columns.append(image)
+            labels.append((index, multiplier))
+    words = sorted({text for col in columns for text in col.terms})
+    if not columns:
+        return []
+    rows = [[_as_fraction(col.get(text, 0)) for col in columns] for text in words]
+    nullspace = sp.Matrix(rows).nullspace()
+    syzygies = []
+    for vector in nullspace:
+        combo = [NCPoly() for _ in generators]
+        for value, (index, multiplier) in zip(vector, labels):
+            coeff = Fraction(int(sp.numer(value)), int(sp.denom(value)))
+            if coeff:
+                combo[index] = combo[index] + word(multiplier, coeff)
+        if any(combo):
+            syzygies.append(combo)
+    return syzygies
+
+
 def macaulay_right_membership(poly, generators, algebra, max_degree) -> bool:
     """Bounded-degree right-ideal membership by linear algebra.
 

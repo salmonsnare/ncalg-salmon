@@ -226,6 +226,7 @@ assert is_physical_covariance(0.5 * np.eye(2))
 
 | Module | Contents |
 | --- | --- |
+| `ncalg.alphabet` | One-character and multi-character generator names |
 | `ncalg.poly` | Free algebra, substitution, reversal, supercommutators |
 | `ncalg.io` | Parser, LaTeX, SymPy, and JSON |
 | `ncalg.rewrite` | Rewriting, diamond lemma, Knuth–Bendix completion |
@@ -236,7 +237,10 @@ assert is_physical_covariance(0.5 * np.eye(2))
 | `ncalg.hochschild` | Hochschild cohomology in degrees 0, 1, and 2 |
 | `ncalg.series` | Truncated series, BCH, and adjoint exponentials |
 | `ncalg.forms` | Universal derivations and 1-forms |
-| `ncalg.ideals` | One-sided Gröbner bases in the Weyl algebra |
+| `ncalg.ideals` | One-sided Gröbner bases, division, gcds, and syzygies in the Weyl algebra |
+| `ncalg.characteristic` | Characteristic symbols and Bernstein dimension of Weyl left ideals |
+| `ncalg.trace` | Reduction traces and equality certificates |
+| `ncalg.ufnarovski` | Ufnarovski graph, normal words, and growth type |
 | `ncalg.brackets` | Lie, Jordan, and Leibniz checks |
 | `ncalg.moyal` | Star products, symbols, and ordering changes |
 | `ncalg.representations` | Differential actions, Fock matrices, `sl(2)` |
@@ -244,7 +248,9 @@ assert is_physical_covariance(0.5 * np.eye(2))
 | `ncalg.statmech` | Entropy, channels, partial traces, Wigner functions |
 | `ncalg.gaussian` | Lyapunov and Riccati solvers for Gaussian covariances |
 
-Generators are single characters. The empty word is the unit.
+One-character generators remain the default. `Alphabet` also accepts multi-character names such as `x1` and `d1`. The empty word is the unit.
+
+Rewriting can record a trace with ``reduce_with_trace``, match rules with an Aho–Corasick automaton, and enumerate normal words with the Ufnarovski graph. Left ideals of the Weyl algebra support division, gcds, syzygies, and characteristic symbols.
 
 ## Examples
 

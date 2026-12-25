@@ -4,8 +4,10 @@ from ncalg import (
     AlgebraHom,
     complete,
     diamond_failure,
+    format_poly,
     heisenberg,
     identity,
+    reduce_with_trace,
     tensor_product,
     weyl_a1,
     weyl_ore,
@@ -33,3 +35,10 @@ ore = weyl_ore()
 assert ore.check_confluence()[0]
 assert ore.reduce(word("dx") - word("xd")) == word("")
 # docs:end tensor-ore
+
+# docs:example trace
+normal, trace = reduce_with_trace(word("dx"), weyl_a1())
+assert format_poly(normal) == "1*1 + 1*xd"
+assert trace.steps[0].lhs == "dx"
+assert trace.verify(weyl_a1().rewriter)
+# docs:end trace

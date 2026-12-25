@@ -49,4 +49,15 @@ lets generators from different factors commute.
    :start-after: # docs:example tensor-ore
    :end-before: # docs:end tensor-ore
 
+Reduction traces
+----------------
+
+:func:`~ncalg.trace.reduce_with_trace` records each replacement. The trace
+replays to the same normal form.
+
+.. literalinclude:: ../examples/rewriting.py
+   :language: python
+   :start-after: # docs:example trace
+   :end-before: # docs:end trace
+
 See :doc:`../api/rewrite`, :doc:`../api/morphisms`, and :doc:`../api/algebras`.

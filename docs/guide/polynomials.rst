@@ -53,4 +53,16 @@ obtained by reversing the rewriting rules; see
    :start-after: # docs:example substitute-reverse
    :end-before: # docs:end substitute-reverse
 
+Multi-character names
+---------------------
+
+:class:`~ncalg.alphabet.Alphabet` accepts identifiers such as ``x1`` and
+``d1``. The rewriting core interns those names to single characters, and
+:func:`~ncalg.poly.format_poly` prints the display names.
+
+.. literalinclude:: ../examples/polynomials.py
+   :language: python
+   :start-after: # docs:example multi-character
+   :end-before: # docs:end multi-character
+
 See :doc:`../api/poly` and :doc:`../api/io`.

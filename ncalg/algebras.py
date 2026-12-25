@@ -16,6 +16,14 @@ from ncalg.poly import NCPoly, _as_coeff, _is_zero, add, mul, substitute, word
 from ncalg.rewrite import QuotientAlgebra, Rewriter
 
 
+def _display_pair(left, right):
+    """Intern two generator names and return display alphabet and internal letters."""
+    from ncalg.alphabet import Alphabet
+
+    alphabet = Alphabet([left, right])
+    return alphabet, alphabet.intern_name(left), alphabet.intern_name(right)
+
+
 def weyl_a1(x="x", d="d"):
     """First Weyl algebra ``A_1 = T(span{x, d}) / (d x - x d - 1)``.
 
@@ -25,14 +33,18 @@ def weyl_a1(x="x", d="d"):
     Parameters
     ----------
     x, d : str, optional
-        One-character names of the generators. Defaults are ``"x"`` and ``"d"``.
+        Generator names. Defaults are ``"x"`` and ``"d"``. Names may be
+        multi-character identifiers; one-character names keep the historical
+        word encoding.
 
     Returns
     -------
     QuotientAlgebra
     """
-    rules = {d + x: {x + d: 1, "": 1}}
-    return QuotientAlgebra(Rewriter(rules), x + d, "A1")
+    alphabet, x_i, d_i = _display_pair(x, d)
+    rules = {d_i + x_i: {x_i + d_i: 1, "": 1}}
+    display = None if alphabet.one_character else alphabet
+    return QuotientAlgebra(Rewriter(rules), alphabet.internal_alphabet, "A1", display)
 
 
 def heisenberg(x="X", y="Y", z="Z"):
@@ -527,6 +539,26 @@ def _rename_rules(rules, mapping):
     return renamed
 
 
+def _factor_display_names(algebra, renamed, side):
+    """Display names of a tensor factor, defaulting to the factor alphabet."""
+    if renamed is None:
+        display = getattr(algebra, "display_alphabet", None)
+        if display is not None:
+            return list(display.names)
+        return list(algebra.alphabet)
+    if isinstance(renamed, str) and all(len(ch) == 1 for ch in renamed):
+        names = list(renamed)
+    else:
+        names = list(renamed)
+    if len(names) != len(algebra.alphabet):
+        raise ValueError(
+            f"{side}_letters must have length {len(algebra.alphabet)}; got {renamed!r}"
+        )
+    if len(set(names)) != len(names):
+        raise ValueError(f"{side} letters must be distinct; got {renamed!r}")
+    return names
+
+
 def _factor_letters(algebra, renamed, side):
     if renamed is None:
         letters = algebra.alphabet
@@ -572,14 +604,19 @@ def tensor_product(
         The product. :func:`embed_left` and :func:`embed_right` recover the
         letter maps.
     """
-    left_letters = _factor_letters(left, left_letters, "left")
-    right_letters = _factor_letters(right, right_letters, "right")
-    overlap = set(left_letters) & set(right_letters)
+    left_display = _factor_display_names(left, left_letters, "left")
+    right_display = _factor_display_names(right, right_letters, "right")
+    overlap = set(left_display) & set(right_display)
     if overlap:
         raise ValueError(
             "tensor-product factors must use disjoint letters; "
             f"overlap {sorted(overlap)}"
         )
+    from ncalg.alphabet import Alphabet
+
+    combined = Alphabet(list(left_display) + list(right_display))
+    left_letters = "".join(combined.intern_name(name) for name in left_display)
+    right_letters = "".join(combined.intern_name(name) for name in right_display)
     left_map = dict(zip(left.alphabet, left_letters))
     right_map = dict(zip(right.alphabet, right_letters))
     rules = {}
@@ -594,7 +631,8 @@ def tensor_product(
                     rules[a + b] = {b + a: 1}
     alphabet = "".join(sorted(left_letters + right_letters))
     name = f"{left.name} tensor {right.name}" if commute else f"{left.name} * {right.name}"
-    product = QuotientAlgebra(Rewriter(rules), alphabet, name)
+    display = None if combined.one_character else combined
+    product = QuotientAlgebra(Rewriter(rules), alphabet, name, display)
     product.left_embedding = left_map
     product.right_embedding = right_map
     product.left_factor_alphabet = left.alphabet
