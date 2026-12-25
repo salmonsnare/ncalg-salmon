@@ -307,7 +307,7 @@ class NCPoly:
         return substitute_coefficients(self, mapping)
 
 
-def word(text="", coeff=1, alphabet=None):
+def word(text: str = "", coeff=1, alphabet=None) -> NCPoly:
     """Monomial ``coeff`` times the word ``text``.
 
     Parameters
