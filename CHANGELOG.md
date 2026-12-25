@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0
+## 0.4.0
 
 - Batch A adds multi-character alphabets, faster rule matching, reduction traces, monomial orders, the Ufnarovski graph, JSON serialization, richer polynomial display, Weyl ideal tools, and characteristic ideals.
 - Batch B adds the quantum torus, down-up algebras, path algebras, Temperley–Lieb and Hecke algebras, the Sklyanin algebra, Hochschild homology, quadratic duals, and Hopf maps for quantum `sl_2`, Sweedler algebras, and Taft algebras.

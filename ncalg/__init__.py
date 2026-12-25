@@ -341,7 +341,7 @@ from ncalg.statmech import (
     wigner_to_husimi,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "Alphabet",
