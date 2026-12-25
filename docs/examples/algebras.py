@@ -38,3 +38,13 @@ samples = [word("x"), word("d"), word("xd")]
 ok, failures = check_bracket_type(commutator_bracket(weyl_a1()), samples, algebra=weyl_a1(), kind="lie")
 assert ok and failures == []
 # docs:end brackets
+
+# docs:example families
+from ncalg import hecke_a, quantum_torus, sklyanin, temperley_lieb
+
+torus = quantum_torus(q)
+assert torus.reduce(word("yx")) == word("xy", q)
+assert len(temperley_lieb(3, 1).normal_words(6)) == 5
+assert len(hecke_a(3, 2).normal_words(6)) == 6
+assert sklyanin(1, 1, -1).check_confluence()[0]
+# docs:end families

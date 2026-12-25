@@ -12,10 +12,13 @@ module. Docstrings are taken from the source and are written in English.
    io
    rewrite
    algebras
+   families
    morphisms
    growth
    hopf
    hochschild
+   homology
+   koszul
    series
    forms
    ideals
