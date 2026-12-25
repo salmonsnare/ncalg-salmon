@@ -137,6 +137,19 @@ ok, failures = check_bracket_type(
 assert ok and failures == []
 ```
 
+The quantum torus, down-up algebras, path algebras, Temperley–Lieb algebras,
+Hecke algebras, and the Sklyanin algebra use the same rewriting interface.
+Hochschild homology and quadratic duals are available for rational quotients.
+
+```python
+from ncalg import hecke_a, quantum_torus, sklyanin, temperley_lieb, word
+
+assert quantum_torus(2).reduce(word("yx")) == word("xy", 2)
+assert len(temperley_lieb(3, 1).normal_words(6)) == 5
+assert len(hecke_a(3, 2).normal_words(6)) == 6
+assert sklyanin(1, 1, -1).check_confluence()[0]
+```
+
 ## Series, Hopf algebras, and growth
 
 Truncated series support exponentials and the Baker–Campbell–Hausdorff
@@ -231,10 +244,13 @@ assert is_physical_covariance(0.5 * np.eye(2))
 | `ncalg.io` | Parser, LaTeX, SymPy, and JSON |
 | `ncalg.rewrite` | Rewriting, diamond lemma, Knuth–Bendix completion |
 | `ncalg.algebras` | Weyl, Heisenberg, Toeplitz, enveloping, q-deformed, Clifford |
+| `ncalg.families` | Quantum torus, down-up, paths, Temperley–Lieb, Hecke, Sklyanin, Taft |
 | `ncalg.morphisms` | Homomorphisms of quotient algebras |
 | `ncalg.growth` | Hilbert series and GK dimension |
-| `ncalg.hopf` | Coproduct, counit, and antipode |
+| `ncalg.hopf` | Coproduct, counit, antipode, and quantum Hopf maps |
 | `ncalg.hochschild` | Hochschild cohomology in degrees 0, 1, and 2 |
+| `ncalg.homology` | Hochschild homology in degrees 0, 1, and 2 |
+| `ncalg.koszul` | Quadratic duals and truncated Koszul certificates |
 | `ncalg.series` | Truncated series, BCH, and adjoint exponentials |
 | `ncalg.forms` | Universal derivations and 1-forms |
 | `ncalg.ideals` | One-sided Gröbner bases, division, gcds, and syzygies in the Weyl algebra |

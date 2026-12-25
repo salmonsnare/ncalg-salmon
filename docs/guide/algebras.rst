@@ -53,4 +53,23 @@ commutator of an associative algebra is a Lie bracket.
    :start-after: # docs:example brackets
    :end-before: # docs:end brackets
 
-See :doc:`../api/algebras` and :doc:`../api/brackets`.
+Further families
+----------------
+
+:func:`~ncalg.families.quantum_torus` adjoins inverses to the quantum plane.
+:func:`~ncalg.families.down_up` presents the down-up algebras, with PBW words
+``u^i (d u)^j d^k``. Path algebras, Temperley–Lieb algebras, Hecke algebras
+of type A, and the Sklyanin algebra are constructed by
+:func:`~ncalg.families.path_algebra`, :func:`~ncalg.families.temperley_lieb`,
+:func:`~ncalg.families.hecke_a`, and :func:`~ncalg.families.sklyanin`.
+
+.. literalinclude:: ../examples/algebras.py
+   :language: python
+   :start-after: # docs:example families
+   :end-before: # docs:end families
+
+Hochschild homology, quadratic duals, and the Hopf maps of ``U_q(sl_2)``,
+the Sweedler algebra, and Taft algebras are documented in
+:doc:`../api/homology`, :doc:`../api/koszul`, and :doc:`../api/hopf`.
+
+See :doc:`../api/algebras`, :doc:`../api/families`, and :doc:`../api/brackets`.

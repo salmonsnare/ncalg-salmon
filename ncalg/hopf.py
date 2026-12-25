@@ -291,6 +291,182 @@ def _reduce_tensor(tensor, algebra):
     return out
 
 
+def quantum_sl2_hopf(q, e="e", f="f", k="K", ki="k"):
+    """Hopf data for ``U_q(sl_2)``.
+
+    The inverse of ``K`` is the letter ``ki``. The coproduct is
+    ``Delta(K) = K tensor K``, ``Delta(e) = e tensor 1 + K tensor e``,
+    and ``Delta(f) = f tensor K^{-1} + 1 tensor f``.
+
+    Parameters
+    ----------
+    q : coefficient
+        Deformation parameter, passed to :func:`~ncalg.algebras.quantum_sl2`.
+    e, f, k, ki : str
+        Generator letters.
+
+    Returns
+    -------
+    dict
+        Keys ``algebra``, ``coproduct``, ``counit``, and ``antipode``.
+    """
+    from ncalg.algebras import quantum_sl2
+
+    algebra = quantum_sl2(q, e, f, k, ki)
+    return {
+        "algebra": algebra,
+        "q": q,
+        "coproduct": {
+            k: {(k, k): 1},
+            ki: {(ki, ki): 1},
+            e: {(e, ""): 1, (k, e): 1},
+            f: {(f, ki): 1, ("", f): 1},
+        },
+        "counit": {k: 1, ki: 1, e: 0, f: 0},
+        "antipode": {
+            k: word(ki),
+            ki: word(k),
+            e: -word(ki + e),
+            f: -word(f + k),
+        },
+    }
+
+
+def quantum_coproduct(poly, images):
+    """Coproduct determined by letter images.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    images : dict
+        Hopf data from :func:`quantum_sl2_hopf` or letter-to-tensor map.
+
+    Returns
+    -------
+    TensorWord
+    """
+    table = images["coproduct"] if "coproduct" in images else images
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    out = TensorWord()
+    for text, coeff in terms.items():
+        image = TensorWord({("", ""): 1})
+        for letter in text:
+            image = image * TensorWord(table[letter])
+        for key, value in image.terms.items():
+            out._add_term(key, _mul_coeff(coeff, value))
+    return out
+
+
+def quantum_counit(poly, images):
+    """Counit determined by letter images.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    images : dict
+        Hopf data.
+
+    Returns
+    -------
+    coefficient
+    """
+    table = images["counit"] if "counit" in images else images
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    total = 0
+    for text, coeff in terms.items():
+        value = coeff
+        for letter in text:
+            value = _mul_coeff(value, table[letter])
+        total = _as_coeff(total) + _as_coeff(value)
+    return _as_coeff(total)
+
+
+def quantum_antipode(poly, images):
+    """Antipode determined by letter images.
+
+    The antipode is an anti-homomorphism, so words are reversed.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    images : dict
+        Hopf data.
+
+    Returns
+    -------
+    NCPoly
+    """
+    table = images["antipode"] if "antipode" in images else images
+    terms = poly.terms if isinstance(poly, NCPoly) else poly
+    out = NCPoly()
+    for text, coeff in terms.items():
+        image = word("")
+        for letter in text:
+            image = NCPoly(table[letter]) * image
+        out = out + image * coeff
+    return out
+
+
+def check_quantum_hopf_descends(algebra, images):
+    """Check that each relation has coproduct zero in the tensor square.
+
+    Parameters
+    ----------
+    algebra : QuotientAlgebra
+        Quantum algebra.
+    images : dict
+        Hopf data.
+
+    Returns
+    -------
+    ok : bool
+    failures : list
+    """
+    failures = []
+    for lhs, rhs in algebra.rewriter.rules.items():
+        relation = word(lhs) - NCPoly(rhs)
+        image = _reduce_tensor(quantum_coproduct(relation, images), algebra)
+        if image:
+            failures.append((lhs, NCPoly(rhs), image))
+    return (not failures), failures
+
+
+def check_quantum_coassociativity(poly, images):
+    """Return whether the quantum coproduct is coassociative on ``poly``."""
+    delta = quantum_coproduct(poly, images)
+    left = {}
+    right = {}
+    for (first, second), coeff in delta.terms.items():
+        for (a, b), value in quantum_coproduct(word(first), images).terms.items():
+            key = (a, b, second)
+            left[key] = left.get(key, 0) + coeff * value
+        for (a, b), value in quantum_coproduct(word(second), images).terms.items():
+            key = (first, a, b)
+            right[key] = right.get(key, 0) + coeff * value
+    left = {key: value for key, value in left.items() if not _is_zero(_as_coeff(value))}
+    right = {key: value for key, value in right.items() if not _is_zero(_as_coeff(value))}
+    return left == right
+
+
+def check_quantum_antipode_axiom(poly, images, algebra=None):
+    """Return whether the antipode axiom holds, optionally after reduction."""
+    delta = quantum_coproduct(poly, images)
+    left = NCPoly()
+    right = NCPoly()
+    for (first, second), coeff in delta.terms.items():
+        left = left + quantum_antipode(word(first), images) * word(second) * coeff
+        right = right + word(first) * quantum_antipode(word(second), images) * coeff
+    expected = word("", quantum_counit(poly, images))
+    if algebra is not None:
+        left = algebra.reduce(left)
+        right = algebra.reduce(right)
+        expected = algebra.reduce(expected)
+    return left == expected and right == expected
+
+
 def check_hopf_descends(algebra, grouplike=()):
     """Check that the coproduct of each relation vanishes in the tensor square.
 
