@@ -235,6 +235,12 @@ assert np.allclose(symplectic_eigenvalues(0.5 * np.eye(2)), [0.5])
 assert is_physical_covariance(0.5 * np.eye(2))
 ```
 
+## Command line
+
+```bash
+python -m ncalg reduce --algebra weyl --expr "d*x"
+```
+
 ## Module overview
 
 | Module | Contents |
@@ -259,7 +265,9 @@ assert is_physical_covariance(0.5 * np.eye(2))
 | `ncalg.ufnarovski` | Ufnarovski graph, normal words, and growth type |
 | `ncalg.brackets` | Lie, Jordan, and Leibniz checks |
 | `ncalg.moyal` | Star products, symbols, and ordering changes |
-| `ncalg.representations` | Differential actions, Fock matrices, `sl(2)` |
+| `ncalg.representations` | Differential actions, Fock matrices, `sl(2)`, spin and quantum modules |
+| `ncalg.models` | Matrix identity checks |
+| `ncalg.cli` | Command-line reduction, completion, and formatting |
 | `ncalg.category` | Calculus operators and Pauli matrices |
 | `ncalg.statmech` | Entropy, channels, partial traces, Wigner functions |
 | `ncalg.gaussian` | Lyapunov and Riccati solvers for Gaussian covariances |

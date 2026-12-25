@@ -24,7 +24,7 @@ def _display_pair(left, right):
     return alphabet, alphabet.intern_name(left), alphabet.intern_name(right)
 
 
-def weyl_a1(x="x", d="d"):
+def weyl_a1(x: str = "x", d: str = "d") -> QuotientAlgebra:
     """First Weyl algebra ``A_1 = T(span{x, d}) / (d x - x d - 1)``.
 
     Normal order puts ``x`` left of ``d``. The rule is ``d x -> x d + 1``,

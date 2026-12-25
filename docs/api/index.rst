@@ -27,6 +27,8 @@ module. Docstrings are taken from the source and are written in English.
    ufnarovski
    brackets
    representations
+   models
+   cli
    moyal
    category
    statmech

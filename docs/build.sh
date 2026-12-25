@@ -9,5 +9,6 @@ else
   SPHINX=(python3 -m sphinx)
 fi
 python3 docs/check_examples.py
+python3 docs/check_api_inventory.py
 "${SPHINX[@]}" -W --keep-going -b html docs docs/_build/html -d docs/_build/doctrees
 echo "HTML: ${ROOT}/docs/_build/html/index.html"

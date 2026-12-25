@@ -12,7 +12,12 @@ from fractions import Fraction
 
 import sympy as sp
 
+from typing import TYPE_CHECKING
+
 from ncalg.poly import NCPoly, _as_coeff, _is_zero, _to_sympy, add, mul, power, word
+
+if TYPE_CHECKING:
+    from ncalg.rewrite import QuotientAlgebra
 
 
 def _poly_terms(poly):
@@ -776,7 +781,7 @@ class _Parser:
         return poly
 
 
-def parse_poly(text, alphabet=None, symbols=None) -> NCPoly:
+def parse_poly(text: str, alphabet: str | None = None, symbols: list[str] | None = None) -> NCPoly:
     """Parse a noncommutative polynomial expression.
 
     The grammar accepts sums of products, parentheses, nonnegative integer

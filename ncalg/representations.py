@@ -549,7 +549,7 @@ def _coeff_number(coeff, backend):
     return complex(coeff)
 
 
-def evaluate_matrices(poly, images, identity=None, backend="numpy"):
+def evaluate_matrices(poly, images, identity=None, backend: str = "numpy"):
     """Evaluate a polynomial after substituting matrices for letters.
 
     The rightmost letter acts first, so the matrix of a word is the product
@@ -726,3 +726,490 @@ def clebsch_gordan_decomposition(dim_a, dim_b) -> list[int]:
     start = abs(dim_a - dim_b) + 1
     stop = dim_a + dim_b - 1
     return list(range(start, stop + 1, 2))
+
+
+def _as_spin(value, name):
+    spin = sp.Rational(value)
+    if spin < 0 or (2 * spin) != int(2 * spin):
+        raise ValueError(f"{name} must be a nonnegative integer or half-integer")
+    return spin
+
+
+def clebsch_gordan(j1, j2, j, m1, m2, m, exact=True):
+    """Clebsch–Gordan coefficient ``<j1 m1, j2 m2 | j m>``.
+
+    The Condon–Shortley phase convention is used. Spins may be integers or
+    half-integers. The coefficient is zero when ``m != m1 + m2``. A failure
+    of the triangle condition or of a magnetic bound raises ``ValueError``.
+
+    Parameters
+    ----------
+    j1, j2, j, m1, m2, m : rational
+        Angular momenta and magnetic numbers.
+    exact : bool, optional
+        Return a SymPy value when true, otherwise a float.
+
+    Returns
+    -------
+    coefficient
+    """
+    from sympy.physics.wigner import clebsch_gordan as wigner_cg
+
+    j1 = _as_spin(j1, "j1")
+    j2 = _as_spin(j2, "j2")
+    j = _as_spin(j, "j")
+    m1, m2, m = sp.Rational(m1), sp.Rational(m2), sp.Rational(m)
+    if abs(m1) > j1 or abs(m2) > j2 or abs(m) > j:
+        raise ValueError("magnetic number outside its spin range")
+    if (j1 - m1) != int(j1 - m1) or (j2 - m2) != int(j2 - m2) or (j - m) != int(j - m):
+        raise ValueError("magnetic number is incompatible with its spin")
+    if j < abs(j1 - j2) or j > j1 + j2 or (j1 + j2 + j) != int(j1 + j2 + j):
+        raise ValueError("spins violate the triangle condition")
+    if m != m1 + m2:
+        value = sp.Integer(0)
+    else:
+        value = sp.simplify(wigner_cg(j1, j2, j, m1, m2, m))
+    return value if exact else float(value)
+
+
+def clebsch_gordan_intertwiner(dim_a, dim_b, dim_target, exact=True):
+    """Intertwiner onto the summand of dimension ``dim_target``.
+
+    Columns are the coupled basis ``|j m>`` with ``m = j, j-1, ..., -j``,
+    matching :func:`sl2_irrep`. Rows follow the Kronecker product basis of
+    the two factors, with the first factor as the outer index. The matrix
+    ``C`` satisfies ``rho_tensor(X) C = C rho_target(X)``.
+
+    Parameters
+    ----------
+    dim_a, dim_b, dim_target : int
+        Factor and target dimensions.
+    exact : bool, optional
+        SymPy matrix when true.
+
+    Returns
+    -------
+    matrix
+    """
+    if dim_target not in clebsch_gordan_decomposition(dim_a, dim_b):
+        raise ValueError("target dimension is not a summand of the tensor product")
+    j1 = sp.Rational(dim_a - 1, 2)
+    j2 = sp.Rational(dim_b - 1, 2)
+    j = sp.Rational(dim_target - 1, 2)
+    rows = dim_a * dim_b
+    columns = dim_target
+    matrix = sp.zeros(rows, columns)
+    for column in range(columns):
+        m = j - column
+        for left in range(dim_a):
+            m1 = j1 - left
+            for right in range(dim_b):
+                m2 = j2 - right
+                matrix[left * dim_b + right, column] = clebsch_gordan(
+                    j1, j2, j, m1, m2, m, exact=True
+                )
+    if exact:
+        return matrix
+    return np.array(matrix.tolist(), dtype=float)
+
+
+def decompose_tensor_product(dim_a, dim_b, exact=True):
+    """Intertwiners for every summand of a tensor product.
+
+    Parameters
+    ----------
+    dim_a, dim_b : int
+        Factor dimensions.
+    exact : bool, optional
+        SymPy matrices when true.
+
+    Returns
+    -------
+    list of tuple
+        Pairs ``(dimension, intertwiner)``.
+    """
+    return [
+        (dimension, clebsch_gordan_intertwiner(dim_a, dim_b, dimension, exact=exact))
+        for dimension in clebsch_gordan_decomposition(dim_a, dim_b)
+    ]
+
+
+def sl2_verma(weight, dimension, exact=True):
+    """Truncated Verma module matrices ``(E, F, H)``.
+
+    The basis is ``v, f v, ..., f^{dimension-1} v``. The last lowering step
+    is truncated: ``F`` sends the last basis vector to zero. Raising and the
+    Cartan action follow ``H f^k v = (weight - 2 k) f^k v`` and
+    ``E f^k v = k (weight - k + 1) f^{k-1} v``.
+
+    Parameters
+    ----------
+    weight : rational
+        Highest weight.
+    dimension : int
+        Truncation length.
+    exact : bool, optional
+        SymPy matrices when true.
+
+    Returns
+    -------
+    tuple
+        ``(E, F, H)``.
+    """
+    if dimension < 1:
+        raise ValueError("dimension must be positive")
+    weight = sp.sympify(weight)
+    if exact:
+        raising = sp.zeros(dimension)
+        lowering = sp.zeros(dimension)
+        cartan = sp.zeros(dimension)
+    else:
+        raising = np.zeros((dimension, dimension), dtype=float)
+        lowering = np.zeros((dimension, dimension), dtype=float)
+        cartan = np.zeros((dimension, dimension), dtype=float)
+    for index in range(dimension):
+        value = weight - 2 * index
+        cartan[index, index] = value if exact else float(value)
+        if index + 1 < dimension:
+            lowering[index + 1, index] = 1 if exact else 1.0
+        if index > 0:
+            coeff = index * (weight - index + 1)
+            raising[index - 1, index] = coeff if exact else float(coeff)
+    return raising, lowering, cartan
+
+
+def sl2_finite_quotient_weight(dimension):
+    """Highest weight ``dimension - 1`` of the irreducible module.
+
+    Parameters
+    ----------
+    dimension : int
+        Representation dimension.
+
+    Returns
+    -------
+    int
+    """
+    if dimension < 1:
+        raise ValueError("dimension must be positive")
+    return dimension - 1
+
+
+def sl2_verma_action(poly, weight, dimension, e="e", f="f", h="h"):
+    """Evaluate an ``sl_2`` polynomial on a truncated Verma module.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    weight : rational
+        Highest weight.
+    dimension : int
+        Truncation length.
+    e, f, h : str
+        Generator letters.
+
+    Returns
+    -------
+    sympy.Matrix
+    """
+    raising, lowering, cartan = sl2_verma(weight, dimension, exact=True)
+    return evaluate_matrices(
+        poly, {e: raising, f: lowering, h: cartan}, backend="sympy"
+    )
+
+
+def clifford_spin_dimension(n):
+    """Spinor dimension ``2 ** (n // 2)``.
+
+    Parameters
+    ----------
+    n : int
+        Number of Clifford generators.
+
+    Returns
+    -------
+    int
+    """
+    if n < 1:
+        raise ValueError("n must be positive")
+    return 2 ** (n // 2)
+
+
+def _diagonal_form(n, form):
+    if form is None:
+        return [1] * n
+    if isinstance(form, dict):
+        raise ValueError("clifford_gamma supports a diagonal form only")
+    values = list(form)
+    if len(values) != n:
+        raise ValueError("diagonal form must have one entry per generator")
+    return values
+
+
+def clifford_gamma(n, form=None, exact=True):
+    """Gamma matrices for the Clifford algebra of a diagonal form.
+
+    The default form is Euclidean, ``g(e_i, e_i) = 1``. Matrices are built
+    from the Pauli matrices by the recursion that tensors each previous
+    generator with ``s1`` and appends the chirality matrix. For ``n = 2``
+    the matrices are the Pauli matrices ``s1`` and ``s2``. A non-unit
+    diagonal entry ``g`` rescales the corresponding matrix by ``sqrt(g)``.
+
+    Parameters
+    ----------
+    n : int
+        Number of generators.
+    form : sequence, optional
+        Diagonal quadratic form. The default is Euclidean.
+    exact : bool, optional
+        SymPy matrices when true.
+
+    Returns
+    -------
+    list of matrix
+    """
+    diagonal = _diagonal_form(n, form)
+    s1, s2 = __import__("ncalg.category", fromlist=["pauli_matrices"]).pauli_matrices()
+    s3 = sp.Matrix([[1, 0], [0, -1]])
+    gammas = []
+    if n == 1:
+        gammas = [sp.Matrix([[1]])]
+    else:
+        pairs = n // 2
+        for index in range(pairs):
+            block = []
+            for previous in range(index):
+                block.append(s3)
+            block.append(s1 if True else s1)
+            # Build by successive Kronecker products.
+            left = sp.eye(1)
+            factors_left = index
+            factors_right = pairs - index - 1
+            matrix_first = sp.eye(1)
+            for _ in range(factors_left):
+                matrix_first = sp.kronecker_product(matrix_first, s3)
+            matrix_first = sp.kronecker_product(matrix_first, s1)
+            for _ in range(factors_right):
+                matrix_first = sp.kronecker_product(matrix_first, sp.eye(2))
+            matrix_second = sp.eye(1)
+            for _ in range(factors_left):
+                matrix_second = sp.kronecker_product(matrix_second, s3)
+            matrix_second = sp.kronecker_product(matrix_second, s2)
+            for _ in range(factors_right):
+                matrix_second = sp.kronecker_product(matrix_second, sp.eye(2))
+            gammas.extend([matrix_first, matrix_second])
+        if n % 2:
+            chirality = sp.eye(1)
+            for _ in range(pairs):
+                chirality = sp.kronecker_product(chirality, s3)
+            gammas.append(chirality)
+    scaled = []
+    for matrix, value in zip(gammas, diagonal):
+        factor = sp.sqrt(value)
+        scaled.append(matrix * factor)
+    if exact:
+        return scaled
+    return [np.array(matrix.tolist(), dtype=complex) for matrix in scaled]
+
+
+def clifford_spin_matrix(poly, n=None, letters=None, form=None, exact=True):
+    """Evaluate a Clifford polynomial in the spin representation.
+
+    Parameters
+    ----------
+    poly : NCPoly or dict
+        Polynomial.
+    n : int, optional
+        Number of generators. Inferred from ``letters`` when omitted.
+    letters : str, optional
+        Generator letters. Default ``a``, ``b``, ``c``, ...
+    form : sequence, optional
+        Diagonal form.
+    exact : bool, optional
+        SymPy matrix when true.
+
+    Returns
+    -------
+    matrix
+    """
+    if letters is None:
+        if n is None:
+            raise ValueError("clifford_spin_matrix needs n or letters")
+        letters = "".join(chr(ord("a") + i) for i in range(n))
+    if n is None:
+        n = len(letters)
+    gammas = clifford_gamma(n, form=form, exact=True)
+    images = dict(zip(letters, gammas))
+    matrix = evaluate_matrices(poly, images, backend="sympy")
+    if exact:
+        return matrix
+    return np.array(matrix.tolist(), dtype=complex)
+
+
+def q_integer(n, q):
+    """Quantum integer ``(q^n - q^{-n}) / (q - q^{-1})``.
+
+    Parameters
+    ----------
+    n : int
+        Index.
+    q : coefficient
+        Parameter with ``q^2 != 1``.
+
+    Returns
+    -------
+    coefficient
+    """
+    q = sp.sympify(q)
+    if q**2 == 1:
+        raise ValueError("q^2 must not equal 1")
+    return sp.simplify((q**n - q ** (-n)) / (q - q ** (-1)))
+
+
+def quantum_sl2_irrep(dimension, q, exact=True):
+    """Irreducible ``U_q(sl_2)`` matrices ``(E, F, K, Kinv)``.
+
+    The basis is ordered from the highest weight downward. ``K`` is diagonal
+    with entries ``q^{dimension-1}, q^{dimension-3}, ..., q^{1-dimension}``.
+    ``F`` lowers the basis index by one, and ``E`` raises it with coefficient
+    ``[i]_q [dimension - i]_q``. As ``q`` tends to 1, ``E`` and ``F`` tend to
+    the classical matrices only after the square-root normalisation of
+    :func:`sl2_irrep`; for dimension 2 the matrices already agree.
+
+    Parameters
+    ----------
+    dimension : int
+        Module dimension.
+    q : coefficient
+        Parameter with ``q^2 != 1``.
+    exact : bool, optional
+        SymPy matrices when true.
+
+    Returns
+    -------
+    tuple
+        ``(E, F, K, Kinv)``.
+    """
+    if dimension < 1:
+        raise ValueError("dimension must be positive")
+    q = sp.sympify(q)
+    if q**2 == 1:
+        raise ValueError("q^2 must not equal 1")
+    raising = sp.zeros(dimension)
+    lowering = sp.zeros(dimension)
+    cartan = sp.zeros(dimension)
+    inverse = sp.zeros(dimension)
+    for index in range(dimension):
+        weight = q ** (dimension - 1 - 2 * index)
+        cartan[index, index] = weight
+        inverse[index, index] = 1 / weight
+        if index + 1 < dimension:
+            lowering[index + 1, index] = 1
+        if index > 0:
+            raising[index - 1, index] = q_integer(index, q) * q_integer(
+                dimension - index, q
+            )
+    matrices = (raising, lowering, cartan, inverse)
+    if exact:
+        return matrices
+    return tuple(np.array(matrix.tolist(), dtype=complex) for matrix in matrices)
+
+
+def quantum_casimir_matrix(e, f, k, ki, q):
+    """Quantum Casimir matrix of ``U_q(sl_2)``.
+
+    The matrix is ``F E + (q K + q^{-1} K^{-1}) / (q - q^{-1})^2``.
+
+    Parameters
+    ----------
+    e, f, k, ki : matrix
+        Representation matrices.
+    q : coefficient
+        Parameter.
+
+    Returns
+    -------
+    matrix
+    """
+    q = sp.sympify(q)
+    scale = (q - 1 / q) ** 2
+    return f * e + (q * k + (1 / q) * ki) / scale
+
+
+def _as_sympy_matrix(matrix):
+    if isinstance(matrix, sp.MatrixBase):
+        return sp.Matrix(matrix)
+    return sp.Matrix(np.array(matrix).tolist())
+
+
+def weight_spaces(cartan, basis_matrices=None, tol=1e-12):
+    """Eigenspaces of a diagonalisable Cartan matrix.
+
+    Parameters
+    ----------
+    cartan : matrix
+        SymPy or NumPy matrix.
+    basis_matrices : optional
+        Unused. Accepted so callers can pass a representation basis.
+    tol : float, optional
+        Numerical tolerance for NumPy eigenvalues.
+
+    Returns
+    -------
+    dict
+        Mapping from eigenvalue to a list of basis vectors.
+    """
+    del basis_matrices
+    matrix = _as_sympy_matrix(cartan)
+    if not matrix.is_diagonalizable():
+        raise ValueError("Cartan matrix is not diagonalisable")
+    spaces = {}
+    for eigenvalue, _multiplicity, vectors in matrix.eigenvects():
+        key = sp.simplify(eigenvalue)
+        spaces[key] = [sp.Matrix(vector) for vector in vectors]
+    del tol
+    return spaces
+
+
+def weight_multiplicities(cartan):
+    """Multiplicities of the eigenvalues of a Cartan matrix.
+
+    Parameters
+    ----------
+    cartan : matrix
+        Diagonalisable matrix.
+
+    Returns
+    -------
+    dict
+    """
+    return {weight: len(vectors) for weight, vectors in weight_spaces(cartan).items()}
+
+
+def character(cartan, variable=None):
+    """Character ``sum multiplicity(mu) * variable**mu``.
+
+    Integer weights use the variable directly. A half-integer weight is
+    written with the doubled exponent, so the documented convention for a
+    half-integer spectrum is ``variable**(2 mu)``.
+
+    Parameters
+    ----------
+    cartan : matrix
+        Diagonalisable Cartan matrix.
+    variable : sympy symbol, optional
+        Character variable. Default ``z``.
+
+    Returns
+    -------
+    sympy.Expr
+    """
+    symbol = sp.symbols("z") if variable is None else variable
+    multiplicities = weight_multiplicities(cartan)
+    half = any(sp.Rational(weight).q == 2 for weight in multiplicities if weight.is_rational)
+    total = 0
+    for weight, multiplicity in multiplicities.items():
+        exponent = 2 * weight if half else weight
+        total += multiplicity * symbol**exponent
+    return sp.simplify(total)
