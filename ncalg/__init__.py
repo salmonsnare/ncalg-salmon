@@ -124,6 +124,18 @@ from ncalg.forms import (
     form_reduce,
     universal_derivation,
 )
+from ncalg.basis import enumerate_basis
+from ncalg.crosscheck import cross_validate
+from ncalg.diagnostics import diagnose_rewriting
+from ncalg.domains import coefficient_domain, parameterised_relation, require_nonzero
+from ncalg.groebner import (
+    GroebnerResult,
+    free_groebner_basis,
+    left_groebner_basis_result,
+    require_complete_basis,
+    right_groebner_basis_result,
+)
+from ncalg.validity import check_channel, check_density_matrix, evolve_gksl
 from ncalg.growth import (
     cumulative_growth,
     gk_dimension,
@@ -181,6 +193,8 @@ from ncalg.moyal import (
     antinormal_symbol,
     associator,
     bidifferential,
+    star_associativity_residual,
+    star_expansion,
     born_jordan_product,
     change_ordering,
     equal_upto_degree,
@@ -341,7 +355,7 @@ from ncalg.statmech import (
     wigner_to_husimi,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "Alphabet",
@@ -646,4 +660,20 @@ __all__ = [
     "wigner",
     "wigner_to_husimi",
     "word",
+    "GroebnerResult",
+    "check_channel",
+    "check_density_matrix",
+    "coefficient_domain",
+    "cross_validate",
+    "diagnose_rewriting",
+    "enumerate_basis",
+    "evolve_gksl",
+    "free_groebner_basis",
+    "left_groebner_basis_result",
+    "parameterised_relation",
+    "require_complete_basis",
+    "require_nonzero",
+    "right_groebner_basis_result",
+    "star_associativity_residual",
+    "star_expansion",
 ]

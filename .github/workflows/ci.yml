@@ -17,7 +17,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install package and test dependencies
-        run: pip install -e ".[test,docs]"
+        run: pip install -r requirements-ci.txt && pip install -e ".[test,docs]"
       - name: Run tests
         run: pytest -W error
       - name: Run documentation examples

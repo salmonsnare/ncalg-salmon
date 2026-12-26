@@ -13,6 +13,7 @@ This is the English documentation for release |release|.
    :caption: Contents
 
    overview
+   conventions
    install
    quickstart
    guide/index

@@ -25,6 +25,13 @@ Public functions use inline type annotations. The package ships a
 ``py.typed`` marker. A typed sample can be checked with mypy when that
 optional tool is installed.
 
+Property tests live in ``tests/test_properties.py``. They use Hypothesis
+with seed ``20261226``. Replay that file with:
+
+.. code-block:: bash
+
+   pytest tests/test_properties.py
+
 Run the benchmark suite with:
 
 .. code-block:: bash
@@ -32,7 +39,10 @@ Run the benchmark suite with:
    python benchmarks/run.py
 
 The suite checks mathematical results. Timings are printed and are not
-used as pass or fail conditions.
+used as pass or fail conditions. ``python benchmarks/run.py`` also writes
+``benchmarks/results.json`` with environment versions, degree, and peak
+memory. The family ``[d^n, x^n]`` in the free algebra is the documented
+blow-up example.
 
 Check that every exported name is covered by an API page with:
 
