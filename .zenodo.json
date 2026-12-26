@@ -1,0 +1,13 @@
+{
+  "title": "ncalg-salmon",
+  "version": "0.5.0",
+  "license": "MIT",
+  "upload_type": "software",
+  "description": "Python library for noncommutative polynomials, rewriting quotients, star products, and matrix models of open quantum systems.",
+  "creators": [
+    {
+      "name": "Oki, Tadachika"
+    }
+  ],
+  "notes": "Placeholder for a future Zenodo DOI. No DOI has been minted."
+}

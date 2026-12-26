@@ -7,6 +7,10 @@ order compares length first and then the alphabet. A weighted order is used
 when a central generator should count twice, as in the contact extension of
 the Weyl algebra.
 
+:func:`~ncalg.diagnostics.diagnose_rewriting` classifies confluence and
+termination as ``verified``, ``failed``, or ``unknown``. A bounded
+admissibility check is reported as ``unknown``.
+
 A rewriting rule replaces a word by a linear combination of words that are
 smaller in a monomial order. An overlap is a word that contains two leading
 words. The diamond lemma says that the system is confluent when every overlap

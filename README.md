@@ -249,6 +249,12 @@ python -m ncalg reduce --algebra weyl --expr "d*x"
 | `ncalg.poly` | Free algebra, substitution, reversal, supercommutators |
 | `ncalg.io` | Parser, LaTeX, SymPy, and JSON |
 | `ncalg.rewrite` | Rewriting, diamond lemma, Knuth–Bendix completion |
+| `ncalg.diagnostics` | Confluence and termination diagnostics |
+| `ncalg.groebner` | Gröbner bases with a completeness status |
+| `ncalg.domains` | Coefficient domains and parameter checks |
+| `ncalg.basis` | PBW and normal-word enumeration |
+| `ncalg.crosscheck` | Symbolic and operator cross-validation |
+| `ncalg.validity` | Density-matrix, channel, and GKSL checks |
 | `ncalg.algebras` | Weyl, Heisenberg, Toeplitz, enveloping, q-deformed, Clifford |
 | `ncalg.families` | Quantum torus, down-up, paths, Temperley–Lieb, Hecke, Sklyanin, Taft |
 | `ncalg.morphisms` | Homomorphisms of quotient algebras |
@@ -280,6 +286,15 @@ Rewriting can record a trace with ``reduce_with_trace``, match rules with an Aho
 
 The scripts in `examples/` print a pass or fail line for each identity they
 check. Documentation examples are executed by `python docs/check_examples.py`.
+
+## Citation and reproduction
+
+Citation metadata are in [`CITATION.cff`](CITATION.cff). Reproduce the
+documented Weyl and Moyal checks with:
+
+```bash
+python docs/examples/reproduction.py
+```
 
 ## Development
 

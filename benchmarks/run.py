@@ -6,11 +6,19 @@ not used as pass or fail conditions.
 
 from __future__ import annotations
 
+import json
+import platform
 import time
+import tracemalloc
+from pathlib import Path
+
+import numpy
+import sympy
 
 from ncalg.algebras import diamond_failure, heisenberg, weyl_a1
 from ncalg.growth import hilbert_series
-from ncalg.poly import word
+import ncalg
+from ncalg.poly import comm, mul, word
 from ncalg.rewrite import QuotientAlgebra, Rewriter, complete
 from ncalg.series import bch
 
@@ -114,6 +122,95 @@ def run_benchmarks(repeat=3) -> list[dict]:
     return records
 
 
+def _scaling_records():
+    records = []
+    for degree in (4, 6, 8):
+        left = word("x" * degree + "d")
+        right = word("d" + "x" * degree)
+        tracemalloc.start()
+        started = time.perf_counter()
+        product = mul(left, right)
+        elapsed = time.perf_counter() - started
+        _current, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        records.append(
+            {
+                "name": "multiply_degree",
+                "degree": degree,
+                "result_ok": product == word("x" * degree + "d" * 2 + "x" * degree),
+                "seconds": elapsed,
+                "peak_memory": peak,
+            }
+        )
+        algebra = weyl_a1()
+        tracemalloc.start()
+        started = time.perf_counter()
+        normal = algebra.reduce(word("d" * degree + "x" * degree))
+        elapsed = time.perf_counter() - started
+        _current, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        records.append(
+            {
+                "name": "normal_form_degree",
+                "degree": degree,
+                "result_ok": bool(normal),
+                "seconds": elapsed,
+                "peak_memory": peak,
+                "terms": len(normal.terms),
+            }
+        )
+        tracemalloc.start()
+        started = time.perf_counter()
+        bracket = comm(word("d" * degree), word("x" * degree))
+        elapsed = time.perf_counter() - started
+        _current, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        records.append(
+            {
+                "name": "commutator_degree",
+                "degree": degree,
+                "result_ok": bool(bracket),
+                "seconds": elapsed,
+                "peak_memory": peak,
+                "terms": len(bracket.terms),
+            }
+        )
+    return records
+
+
+def write_benchmark_report(path, repeat=1):
+    """Write environment versions and benchmark records.
+
+    The blow-up family is ``[d^n, x^n]`` in the free algebra: the number of
+    terms grows with ``n``. Timings are recorded and do not decide success.
+
+    Parameters
+    ----------
+    path : str or Path
+        Output JSON path.
+    repeat : int, optional
+        Repetitions passed to :func:`run_benchmarks`.
+
+    Returns
+    -------
+    dict
+        Report written to ``path``.
+    """
+    report = {
+        "environment": {
+            "python": platform.python_version(),
+            "ncalg": ncalg.__version__,
+            "sympy": sympy.__version__,
+            "numpy": numpy.__version__,
+        },
+        "benchmarks": run_benchmarks(repeat=repeat) + _scaling_records(),
+        "blowup_family": "[d^n, x^n] in the free algebra",
+    }
+    Path(path).write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
+
+
 if __name__ == "__main__":
-    for record in run_benchmarks(repeat=1):
+    report = write_benchmark_report(Path(__file__).resolve().parent / "results.json", repeat=1)
+    for record in report["benchmarks"]:
         print(f"{record['name']}: ok={record['result_ok']} seconds={record['seconds']:.4f}")

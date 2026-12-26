@@ -11,6 +11,10 @@ module. Docstrings are taken from the source and are written in English.
    poly
    io
    rewrite
+   diagnostics
+   groebner
+   domains
+   basis
    algebras
    families
    morphisms
@@ -28,8 +32,10 @@ module. Docstrings are taken from the source and are written in English.
    brackets
    representations
    models
+   crosscheck
    cli
    moyal
+   validity
    category
    statmech
    gaussian

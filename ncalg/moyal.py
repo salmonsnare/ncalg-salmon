@@ -174,6 +174,74 @@ def antinormal_product(f, g, deformation=None, max_order=8, left=None, right=Non
     return bidifferential(f, g, -sp.I * hh, 0, max_order, left, right)
 
 
+def star_expansion(f, g, order, product="moyal", deformation=None, left=None, right=None):
+    """Formal expansion ``sum_{n<=order} hbar^n C_n(f, g)``.
+
+    Parameters
+    ----------
+    f, g : sympy expression
+        Polynomial factors.
+    order : int
+        Highest power of the deformation parameter.
+    product : str, optional
+        ``moyal``, ``normal``, or ``antinormal``.
+    deformation : sympy expression, optional
+        Deformation parameter. Default :data:`hbar`.
+    left, right : sympy symbol, optional
+        Coordinates.
+
+    Returns
+    -------
+    dict
+        ``product`` and ``coefficients`` ``C_0`` through ``C_order``.
+    """
+    if order < 0:
+        raise ValueError("order must be nonnegative")
+    hh = hbar if deformation is None else deformation
+    if product == "moyal":
+        expr = moyal_fixed_order(f, g, order, hh, left, right)
+    elif product == "normal":
+        expr = normal_product(f, g, hh, order, left, right)
+    elif product == "antinormal":
+        expr = antinormal_product(f, g, hh, order, left, right)
+    else:
+        raise ValueError("product must be moyal, normal, or antinormal")
+    expanded = sp.expand(expr)
+    coefficients = [sp.expand(expanded.coeff(hh, n)) for n in range(order + 1)]
+    truncated = sum(coefficients[n] * hh**n for n in range(order + 1))
+    return {"product": sp.expand(truncated), "coefficients": coefficients}
+
+
+def star_associativity_residual(f, g, h, order, product="moyal", deformation=None):
+    """Residual of formal associativity through ``order``.
+
+    Parameters
+    ----------
+    f, g, h : sympy expression
+        Polynomials.
+    order : int
+        Truncation order.
+    product : str, optional
+        Product name.
+    deformation : sympy expression, optional
+        Deformation parameter.
+
+    Returns
+    -------
+    sympy.Expr
+        Coefficients of the residual through ``order``.
+    """
+    if order < 0:
+        raise ValueError("order must be nonnegative")
+    left_pair = star_expansion(f, g, order, product, deformation)["product"]
+    right_pair = star_expansion(g, h, order, product, deformation)["product"]
+    left = star_expansion(left_pair, h, order, product, deformation)["product"]
+    right = star_expansion(f, right_pair, order, product, deformation)["product"]
+    hh = hbar if deformation is None else deformation
+    residual = sp.expand(left - right)
+    return sp.expand(sum(residual.coeff(hh, n) * hh**n for n in range(order + 1)))
+
+
 def moyal_sided(f, g, coefficient, left, right, side="left"):
     """Moyal product whose sum is bounded by the degree of one factor.
 
