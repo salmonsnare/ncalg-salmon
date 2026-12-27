@@ -9,7 +9,7 @@ description = "Noncommutative-algebra computations: Weyl, Heisenberg, Toeplitz, 
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
-authors = [{name = "狸の中年"}]
+authors = [{name = "狸の中年", email = "sakesnare@gmail.com"}]
 classifiers = [
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
@@ -34,6 +34,9 @@ ncalg = "ncalg.cli:main"
 [project.urls]
 Homepage = "https://github.com/salmonsnare/ncalg-salmon"
 Documentation = "https://salmonsnare.github.io/ncalg-salmon/"
+Repository = "https://github.com/salmonsnare/ncalg-salmon"
+Issues = "https://github.com/salmonsnare/ncalg-salmon/issues"
+Changelog = "https://github.com/salmonsnare/ncalg-salmon/blob/main/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
 include = ["ncalg*"]

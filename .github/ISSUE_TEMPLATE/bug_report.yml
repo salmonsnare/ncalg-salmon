@@ -1,0 +1,69 @@
+name: Bug report
+description: Report incorrect behaviour, a crash, or a documentation example that fails.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug in ncalg-salmon.
+
+        Search existing issues first. For usage questions, see SUPPORT.md.
+        Do not report security vulnerabilities here; follow SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: Package version
+      description: Output of `python -c "import importlib.metadata as m; print(m.version('ncalg-salmon'))"`.
+      placeholder: "0.5.0"
+    validations:
+      required: true
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+      placeholder: "3.12.3"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: A short Python snippet or command that shows the problem.
+      render: python
+      placeholder: |
+        from ncalg import weyl_a1, word
+        print(weyl_a1().reduce(word("dx")))
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What should have happened?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What happened instead? Include the full traceback if there was an error.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Operating system, installation method, or related issues.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues for a similar report.
+          required: true
+        - label: This report is not a security vulnerability.
+          required: true

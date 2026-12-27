@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://salmonsnare.github.io/ncalg-salmon/
+    about: Read the HTML documentation, including installation, the user guide, and the API reference.
+  - name: Security policy
+    url: https://github.com/salmonsnare/ncalg-salmon/blob/main/SECURITY.md
+    about: Report a vulnerability privately. Do not open a public issue for security problems.
+  - name: Support
+    url: https://github.com/salmonsnare/ncalg-salmon/blob/main/SUPPORT.md
+    about: Find where to ask questions, report bugs, and request features.
