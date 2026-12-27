@@ -5,11 +5,16 @@ quotients defined by rewriting rules. It covers the Weyl algebra, enveloping
 algebras, q-deformed algebras, star products, and the matrix models used for
 entropy, quantum channels, and Gaussian states.
 
+The library focuses on exact and truncated computations for those algebras
+and matrix models.
+
 Requires Python 3.10 or newer. Runtime dependencies are SymPy and NumPy.
 
 ## Documentation
 
 - [HTML documentation](https://salmonsnare.github.io/ncalg-salmon/)
+- [Changelog](CHANGELOG.md)
+- [Citation metadata](CITATION.cff)
 
 The sources are in [`docs/`](docs/index.rst). Build them with `bash docs/build.sh`.
 
@@ -303,6 +308,17 @@ pytest -W error
 python docs/check_examples.py
 python -m sphinx -W --keep-going -b html docs docs/_build/html
 ```
+
+## Contributing, community, security, and support
+
+- [Contributing](CONTRIBUTING.md): project scope, development setup, tests,
+  documentation checks, and pull request guidelines
+- [Code of Conduct](CODE_OF_CONDUCT.md): community standards and how to
+  report a violation
+- [Security](SECURITY.md): supported versions and private vulnerability
+  reporting
+- [Support](SUPPORT.md): documentation, questions, bug reports, and feature
+  requests
 
 ## License
 

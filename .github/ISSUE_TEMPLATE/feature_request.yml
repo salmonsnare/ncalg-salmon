@@ -1,0 +1,53 @@
+name: Feature request
+description: Propose a new computation, API, or documentation improvement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for suggesting an improvement to ncalg-salmon.
+
+        Please read the project scope in CONTRIBUTING.md before opening a request.
+        For usage questions, see SUPPORT.md.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or computation
+      description: What do you need to compute, check, or document?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Describe the public function, algebra, or documentation change you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Existing functions, workarounds, or other libraries you already tried.
+    validations:
+      required: false
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Fit with project scope
+      description: ncalg-salmon covers noncommutative polynomials, rewriting quotients, star products, and related matrix models.
+      options:
+        - This fits the current scope
+        - I am not sure
+        - This may be outside the current scope
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues for a similar request.
+          required: true
+        - label: I read the project scope in CONTRIBUTING.md.
+          required: true
